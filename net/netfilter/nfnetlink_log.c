@@ -395,7 +395,7 @@ nfulnl_timer(struct timer_list *t)
 /* This is an inline function, we don't really care about a long
  * list of arguments */
 static inline int
-__build_packet_message(struct nfnl_log_net *log,
+__build_packet_message(struct net *net, struct nfnl_log_net *log,
 			struct nfulnl_instance *inst,
 			const struct sk_buff *skb,
 			unsigned int data_len,
@@ -458,7 +458,7 @@ __build_packet_message(struct nfnl_log_net *log,
 					 htonl(indev->ifindex)))
 				goto nla_put_failure;
 
-			physindev = nf_bridge_get_physindev(skb);
+			physindev = nf_bridge_get_physindev(skb, net);
 			if (physindev &&
 			    nla_put_be32(inst->skb, NFULA_IFINDEX_PHYSINDEV,
 					 htonl(physindev->ifindex)))
@@ -732,7 +732,7 @@ nfulnl_log_packet(struct net *net,
 
 	inst->qlen++;
 
-	__build_packet_message(log, inst, skb, data_len, pf,
+	__build_packet_message(net, log, inst, skb, data_len, pf,
 				hooknum, in, out, prefix, plen,
 				nfnl_ct, ct, ctinfo);
 
