@@ -484,9 +484,11 @@ static int f2fs_file_mmap(struct file *file, struct vm_area_struct *vma)
 		return -EIO;
 
 	/* we don't need to use inline_data strictly */
-	err = f2fs_convert_inline_inode(inode);
-	if (err)
-		return err;
+	if (!f2fs_readonly(inode->i_sb)) {
+		err = f2fs_convert_inline_inode(inode);
+		if (err)
+			return err;
+	}
 
 	file_accessed(file);
 	vma->vm_ops = &f2fs_file_vm_ops;

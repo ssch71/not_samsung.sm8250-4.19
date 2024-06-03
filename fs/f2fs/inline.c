@@ -193,6 +193,9 @@ int f2fs_convert_inline_inode(struct inode *inode)
 	if (!f2fs_has_inline_data(inode))
 		return 0;
 
+	if (f2fs_readonly(sbi->sb))
+		return -EROFS;
+
 	err = dquot_initialize(inode);
 	if (err)
 		return err;
