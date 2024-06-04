@@ -927,7 +927,9 @@ static void fib6_drop_pcpu_from(struct fib6_info *f6i,
 		struct rt6_info *pcpu_rt;
 
 		ppcpu_rt = per_cpu_ptr(f6i->rt6i_pcpu, cpu);
-		pcpu_rt = *ppcpu_rt;
+
+		/* Paired with the cmpxchg() in rt6_make_pcpu_route() */
+		pcpu_rt = READ_ONCE(*ppcpu_rt);
 		if (pcpu_rt) {
 			struct fib6_info *from;
 
