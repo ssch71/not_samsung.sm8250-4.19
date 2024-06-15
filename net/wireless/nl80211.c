@@ -2761,6 +2761,8 @@ static int nl80211_set_wiphy(struct sk_buff *skb, struct genl_info *info)
 			return -EOPNOTSUPP;
 		txq_quantum = nla_get_u32(
 			info->attrs[NL80211_ATTR_TXQ_QUANTUM]);
+		if (txq_quantum > INT_MAX)
+			return -EINVAL;
 		changed |= WIPHY_PARAM_TXQ_QUANTUM;
 	}
 
