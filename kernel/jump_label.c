@@ -369,6 +369,10 @@ static enum jump_label_type jump_label_type(struct jump_entry *entry)
 	return enabled ^ branch;
 }
 
+void __weak arch_jump_label_transform_apply(void)
+{
+}
+
 static void __jump_label_update(struct static_key *key,
 				struct jump_entry *entry,
 				struct jump_entry *stop)
@@ -386,6 +390,9 @@ static void __jump_label_update(struct static_key *key,
 					  (void *)(unsigned long)entry->code);
 		}
 	}
+
+	/* Let the architecture make sure that all CPUs see the new code */
+	arch_jump_label_transform_apply();
 }
 
 void __init jump_label_init(void)

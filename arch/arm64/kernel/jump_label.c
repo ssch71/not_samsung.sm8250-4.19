@@ -17,7 +17,9 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include <linux/kernel.h>
+#include <linux/irqflags.h>
 #include <linux/jump_label.h>
+#include <linux/smp.h>
 #include <asm/insn.h>
 
 void arch_jump_label_transform(struct jump_entry *entry,
@@ -35,6 +37,18 @@ void arch_jump_label_transform(struct jump_entry *entry,
 	}
 
 	aarch64_insn_patch_text_nosync(addr, insn);
+}
+
+void arch_jump_label_transform_apply(void)
+{
+	/*
+	 * The other CPUs need a context synchronizing event to be sure to run
+	 * the new instructions.  A key can still be changed with interrupts
+	 * off here, by a timer workaround while a CPU comes up, and an IPI
+	 * can't be waited for then.
+	 */
+	if (!irqs_disabled())
+		kick_all_cpus_sync();
 }
 
 void arch_jump_label_transform_static(struct jump_entry *entry,
