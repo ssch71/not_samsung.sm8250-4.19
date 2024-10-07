@@ -600,7 +600,6 @@ out:
 	pkt_len = clamp_t(int, pkt_len, 1, QDISC_PKT_LEN_MAX);
 	qdisc_skb_cb(skb)->pkt_len = pkt_len;
 }
-EXPORT_SYMBOL(__qdisc_calculate_pkt_len);
 
 void qdisc_warn_nonwc(const char *txt, struct Qdisc *qdisc)
 {
@@ -1037,6 +1036,11 @@ skip:
 			if (cl) {
 				if (new && new->ops == &noqueue_qdisc_ops) {
 					NL_SET_ERR_MSG(extack, "Cannot assign noqueue to a class");
+					err = -EINVAL;
+				} else if (new &&
+					   !(parent->flags & TCQ_F_MQROOT) &&
+					   rcu_access_pointer(new->stab)) {
+					NL_SET_ERR_MSG(extack, "STAB not supported on a non root");
 					err = -EINVAL;
 				} else {
 					err = cops->graft(parent, cl, new, &old, extack);
