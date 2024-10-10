@@ -4590,6 +4590,7 @@ restart:
 static void __sched notrace __schedule(bool preempt)
 {
 	struct task_struct *prev, *next;
+	bool block = false;
 	unsigned long *switch_count;
 	unsigned long prev_state;
 	struct rq_flags rf;
@@ -4668,6 +4669,7 @@ static void __sched notrace __schedule(bool preempt)
 			 * After this, schedule() must not care about p->state any more.
 			 */
 			block_task(rq, prev, flags);
+			block = true;
 		}
 		switch_count = &prev->nvcsw;
 	}
@@ -4694,7 +4696,7 @@ static void __sched notrace __schedule(bool preempt)
 		 */
 		++*switch_count;
 
-		psi_sched_switch(prev, next, !task_on_rq_queued(prev));
+		psi_sched_switch(prev, next, block);
 
 		trace_sched_switch(preempt, prev, next);
 #ifdef CONFIG_SCHED_INFO
