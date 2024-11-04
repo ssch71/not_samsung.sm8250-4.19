@@ -4777,7 +4777,11 @@ static inline bool f2fs_force_buffered_io(struct inode *inode,
 
 	if (!fscrypt_dio_supported(iocb, iter))
 		return true;
-	if (f2fs_has_inline_data(inode))
+	/*
+	 * only force direct read to use buffered IO, for direct write,
+	 * it expects inline data conversion before committing IO.
+	 */
+	if (f2fs_has_inline_data(inode) && rw == READ)
 		return true;
 	if (fsverity_active(inode))
 		return true;
