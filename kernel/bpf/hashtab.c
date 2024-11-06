@@ -693,7 +693,7 @@ static void free_htab_elem(struct bpf_htab *htab, struct htab_elem *l)
 	htab_put_fd_value(htab, l);
 
 	if (htab_is_prealloc(htab)) {
-		__pcpu_freelist_push(&htab->freelist, &l->fnode);
+		pcpu_freelist_push(&htab->freelist, &l->fnode);
 	} else {
 		atomic_dec(&htab->count);
 		l->htab = htab;
@@ -1101,11 +1101,13 @@ static int htab_map_delete_elem(struct bpf_map *map, void *key)
 
 	if (l) {
 		hlist_nulls_del_rcu(&l->hash_node);
-		free_htab_elem(htab, l);
 		ret = 0;
 	}
 
 	raw_spin_unlock_irqrestore(&b->lock, flags);
+
+	if (l)
+		free_htab_elem(htab, l);
 	return ret;
 }
 
