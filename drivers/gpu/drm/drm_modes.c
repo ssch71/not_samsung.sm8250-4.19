@@ -31,6 +31,8 @@
  */
 
 #include <linux/list.h>
+#include <linux/math64.h>
+#include <linux/overflow.h>
 #include <linux/list_sort.h>
 #include <linux/export.h>
 #include <drm/drmP.h>
@@ -784,10 +786,7 @@ int drm_mode_vrefresh(const struct drm_display_mode *mode)
 	if (mode->vrefresh > 0)
 		refresh = mode->vrefresh;
 	else if (mode->htotal > 0 && mode->vtotal > 0) {
-		unsigned int num, den;
-
-		num = mode->clock * 1000;
-		den = mode->htotal * mode->vtotal;
+		unsigned int num = 1, den = 1;
 
 		if (mode->flags & DRM_MODE_FLAG_INTERLACE)
 			num *= 2;
@@ -796,7 +795,14 @@ int drm_mode_vrefresh(const struct drm_display_mode *mode)
 		if (mode->vscan > 1)
 			den *= mode->vscan;
 
-		refresh = DIV_ROUND_CLOSEST(num, den);
+		if (check_mul_overflow((unsigned int)mode->clock, num, &num))
+			return 0;
+
+		if (check_mul_overflow((unsigned int)mode->htotal * mode->vtotal,
+				       den, &den))
+			return 0;
+
+		refresh = DIV_ROUND_CLOSEST_ULL(mul_u32_u32(num, 1000), den);
 	}
 	return refresh;
 }
