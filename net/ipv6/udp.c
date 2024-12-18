@@ -241,7 +241,7 @@ struct sock *__udp6_lib_lookup(struct net *net,
 			slot2 = hash2 & udptable->mask;
 			/* avoid searching the same slot again. */
 			if (unlikely(slot2 == old_slot2))
-				return result;
+				goto begin;
 
 			hslot2 = &udptable->hash2[slot2];
 			if (hslot->count < hslot2->count)
@@ -254,7 +254,13 @@ struct sock *__udp6_lib_lookup(struct net *net,
 		}
 		if (unlikely(IS_ERR(result)))
 			return NULL;
-		return result;
+		if (result)
+			return result;
+		/*
+		 * connect() may have changed the receive address while the
+		 * socket is not rehashed yet. The primary hash only depends on
+		 * the port, so look there before giving up.
+		 */
 	}
 begin:
 	result = NULL;
