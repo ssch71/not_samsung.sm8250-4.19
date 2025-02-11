@@ -2632,6 +2632,13 @@ static unsigned int __get_next_segno(struct f2fs_sb_info *sbi, int type)
 	return curseg->segno;
 }
 
+static void reset_curseg_fields(struct curseg_info *curseg)
+{
+	curseg->inited = false;
+	curseg->segno = NULL_SEGNO;
+	curseg->next_segno = 0;
+}
+
 /*
  * Allocate a current working segment.
  * This function always allocates a free segment in LFS manner.
@@ -2654,7 +2661,7 @@ static void new_curseg(struct f2fs_sb_info *sbi, int type, bool new_sec)
 
 	segno = __get_next_segno(sbi, type);
 	if (get_new_segment(sbi, &segno, new_sec, dir)) {
-		curseg->segno = NULL_SEGNO;
+		reset_curseg_fields(curseg);
 		return;
 	}
 
