@@ -3593,6 +3593,14 @@ skip_cross:
 		return 1;
 	}
 
+	if (sit_bitmap_size * 8 < DIV_ROUND_UP(main_segs, SIT_ENTRY_PER_BLOCK)) {
+		f2fs_err(sbi, "Wrong bitmap size: sit: %u, sit_blk_cnt:%u",
+			 sit_bitmap_size,
+			 (unsigned int)DIV_ROUND_UP(main_segs, SIT_ENTRY_PER_BLOCK));
+		return 1;
+	}
+
+
 	cp_pack_start_sum = __start_sum_addr(sbi);
 	cp_payload = __cp_payload(sbi);
 	if (cp_pack_start_sum < cp_payload + 1 ||
