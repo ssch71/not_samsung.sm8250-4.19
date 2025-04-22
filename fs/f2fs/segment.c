@@ -2534,8 +2534,12 @@ skip_left:
 	}
 got_it:
 	/* set it as dirty segment in free segmap */
-	f2fs_bug_on(sbi, test_bit(segno, free_i->free_segmap));
+	if (test_bit(segno, free_i->free_segmap)) {
+		ret = -EFSCORRUPTED;
+		goto out_unlock;
+	}
 	__set_inuse(sbi, segno);
+
 	*newseg = segno;
 out_unlock:
 	spin_unlock(&free_i->segmap_lock);
