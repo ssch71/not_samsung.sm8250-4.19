@@ -332,6 +332,9 @@ static void build_bhb_mitigation(struct jit_ctx *ctx)
 	    arm64_get_spectre_bhb_state() != SPECTRE_MITIGATED)
 		return;
 
+	if (capable(CAP_SYS_ADMIN))
+		return;
+
 	if (supports_clearbhb(SCOPE_SYSTEM)) {
 		emit(aarch64_insn_gen_hint(AARCH64_INSN_HINT_CLEARBHB), ctx);
 		return;
