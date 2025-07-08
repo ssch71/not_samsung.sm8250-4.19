@@ -202,28 +202,17 @@ static const char *pin_free(struct pinctrl_dev *pctldev, int pin,
 		return NULL;
 	}
 
+	mutex_lock(&desc->mux_lock);
 	if (!gpio_range) {
 		/*
 		 * A pin should not be freed more times than allocated.
 		 */
-		mutex_lock(&desc->mux_lock);
 		if (WARN_ON(!desc->mux_usecount) || --desc->mux_usecount) {
 			mutex_unlock(&desc->mux_lock);
 			return NULL;
 		}
-		mutex_unlock(&desc->mux_lock);
 	}
 
-	/*
-	 * If there is no kind of request function for the pin we just assume
-	 * we got it by default and proceed.
-	 */
-	if (gpio_range && ops->gpio_disable_free)
-		ops->gpio_disable_free(pctldev, gpio_range, pin);
-	else if (ops->free)
-		ops->free(pctldev, pin);
-
-	mutex_lock(&desc->mux_lock);
 	if (gpio_range) {
 		owner = desc->gpio_owner;
 		desc->gpio_owner = NULL;
@@ -233,6 +222,15 @@ static const char *pin_free(struct pinctrl_dev *pctldev, int pin,
 		desc->mux_setting = NULL;
 	}
 	mutex_unlock(&desc->mux_lock);
+
+	/*
+	 * If there is no kind of request function for the pin we just assume
+	 * we got it by default and proceed.
+	 */
+	if (gpio_range && ops->gpio_disable_free)
+		ops->gpio_disable_free(pctldev, gpio_range, pin);
+	else if (ops->free)
+		ops->free(pctldev, pin);
 
 	module_put(pctldev->owner);
 
