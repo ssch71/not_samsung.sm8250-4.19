@@ -1293,9 +1293,10 @@ int trace_get_user(struct trace_parser *parser, const char __user *ubuf,
 	}
 
 	*ppos += read;
-	ret = read;
+	return read;
 
 out:
+	trace_parser_fail(parser);
 	return ret;
 }
 
