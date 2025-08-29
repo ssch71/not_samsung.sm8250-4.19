@@ -1912,7 +1912,11 @@ int xfrm_alloc_spi(struct xfrm_state *x, u32 low, u32 high)
 
 	for (i = 0; i < range; i++) {
 		u32 spi = (low == high) ? low : low + prandom_u32_max(range);
-		__be32 newspi = htonl(spi);
+		__be32 newspi;
+
+		if (spi == 0)
+			goto next;
+		newspi = htonl(spi);
 
 		spin_lock_bh(&net->xfrm.xfrm_state_lock);
 		x0 = xfrm_state_lookup_spi_proto(net, newspi, x->id.proto);
@@ -1926,6 +1930,7 @@ int xfrm_alloc_spi(struct xfrm_state *x, u32 low, u32 high)
 		}
 		spin_unlock_bh(&net->xfrm.xfrm_state_lock);
 
+next:
 		if (signal_pending(current)) {
 			err = -ERESTARTSYS;
 			goto unlock;
