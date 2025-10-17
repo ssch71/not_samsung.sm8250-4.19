@@ -181,6 +181,7 @@ static inline struct aa_dfa *aa_get_dfa(struct aa_dfa *dfa)
 		kref_get(&(dfa->count));
 
 	return dfa;
+#define MARK_DIFF_ENCODE_VERIFIED 0x10000000
 }
 
 /**
