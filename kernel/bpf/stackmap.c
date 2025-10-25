@@ -273,7 +273,9 @@ static long __bpf_get_stackid(struct bpf_map *map,
 		/* skipping more than usable stack trace */
 		return -EFAULT;
 
-	trace_nr = trace->nr - skip;
+	/* a callchain of perf can be longer than an element of the map */
+	trace_nr = min_t(u32, trace->nr - skip,
+			 map->value_size / stack_map_data_size(map));
 	trace_len = trace_nr * sizeof(u64);
 	ips = trace->ip + skip;
 	hash = jhash2((u32 *)ips, trace_len / sizeof(u32), 0);
