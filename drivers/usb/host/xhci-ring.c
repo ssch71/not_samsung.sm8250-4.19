@@ -1681,10 +1681,15 @@ static void handle_port_status(struct xhci_hcd *xhci,
 	}
 
 	if (hcd->speed >= HCD_USB3 &&
-	    (portsc & PORT_PLS_MASK) == XDEV_INACTIVE) {
+	    ((portsc & PORT_PLS_MASK) == XDEV_INACTIVE ||
+	     (portsc & PORT_RC))) {
 		slot_id = xhci_find_slot_id_by_port(hcd, xhci, hcd_portnum + 1);
-		if (slot_id && xhci->devs[slot_id])
-			xhci->devs[slot_id]->flags |= VDEV_PORT_ERROR;
+		if (slot_id && xhci->devs[slot_id]) {
+			if ((portsc & PORT_PLS_MASK) != XDEV_INACTIVE)
+				xhci->devs[slot_id]->flags &= ~VDEV_PORT_ERROR;
+			else if (!(portsc & PORT_RESET))
+				xhci->devs[slot_id]->flags |= VDEV_PORT_ERROR;
+		}
 	}
 
 	if ((portsc & PORT_PLC) && (portsc & PORT_PLS_MASK) == XDEV_RESUME) {
