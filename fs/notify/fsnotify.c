@@ -175,7 +175,13 @@ int __fsnotify_parent(const struct path *path, struct dentry *dentry, __u32 mask
 
 	if (unlikely(!fsnotify_inode_watches_children(p_inode))) {
 		fsnotify_clear_child_dentry_flag(p_inode, dentry);
-	} else if (p_inode->i_fsnotify_mask & mask & ALL_FSNOTIFY_EVENTS) {
+	} else if ((p_inode->i_fsnotify_mask & mask & ALL_FSNOTIFY_EVENTS) &&
+		   /*
+		    * Reads and writes of special files are not on the filesystem
+		    * of the parent and tell about what other users do.
+		    */
+		   !(path && d_is_special(dentry) &&
+		     (mask & (FS_ACCESS | FS_MODIFY)))) {
 		struct name_snapshot name;
 
 		/* we are notifying a parent so come up with the new mask which
