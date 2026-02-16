@@ -209,6 +209,8 @@ static void prepare_silent_urb(struct snd_usb_endpoint *ep,
 
 		length = counts * ep->stride; /* number of silent bytes */
 		offset = offs * ep->stride + extra * i;
+		if (offset + length + extra > ctx->buffer_size)
+			break;
 		urb->iso_frame_desc[i].offset = offset;
 		urb->iso_frame_desc[i].length = length + extra;
 		if (extra) {
@@ -221,8 +223,9 @@ static void prepare_silent_urb(struct snd_usb_endpoint *ep,
 		offs += counts;
 	}
 
-	urb->number_of_packets = ctx->packets;
-	urb->transfer_buffer_length = offs * ep->stride + ctx->packets * extra;
+	/* if nothing fits, usb_submit_urb() rejects the empty URB */
+	urb->number_of_packets = i;
+	urb->transfer_buffer_length = offs * ep->stride + i * extra;
 }
 
 /*
