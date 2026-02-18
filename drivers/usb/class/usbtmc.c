@@ -258,7 +258,7 @@ static int usbtmc_ioctl_abort_bulk_in(struct usbtmc_device_data *data)
 	do {
 		dev_dbg(dev, "Reading from bulk in EP\n");
 
-		rv = usb_bulk_msg(data->usb_dev,
+		rv = usb_bulk_msg_killable(data->usb_dev,
 				  usb_rcvbulkpipe(data->usb_dev,
 						  data->bulk_in),
 				  buffer, USBTMC_SIZE_IOBUFFER,
@@ -312,7 +312,7 @@ usbtmc_abort_bulk_in_status:
 		do {
 			dev_dbg(dev, "Reading from bulk in EP\n");
 
-			rv = usb_bulk_msg(data->usb_dev,
+			rv = usb_bulk_msg_killable(data->usb_dev,
 					  usb_rcvbulkpipe(data->usb_dev,
 							  data->bulk_in),
 					  buffer, USBTMC_SIZE_IOBUFFER,
@@ -594,7 +594,7 @@ static int usbtmc488_ioctl_trigger(struct usbtmc_file_data *file_data)
 	buffer[1] = data->bTag;
 	buffer[2] = ~data->bTag;
 
-	retval = usb_bulk_msg(data->usb_dev,
+	retval = usb_bulk_msg_killable(data->usb_dev,
 			      usb_sndbulkpipe(data->usb_dev,
 					      data->bulk_out),
 			      buffer, USBTMC_HEADER_SIZE,
@@ -655,7 +655,7 @@ static int send_request_dev_dep_msg_in(struct usbtmc_file_data *file_data,
 	buffer[11] = 0; /* Reserved */
 
 	/* Send bulk URB */
-	retval = usb_bulk_msg(data->usb_dev,
+	retval = usb_bulk_msg_killable(data->usb_dev,
 			      usb_sndbulkpipe(data->usb_dev,
 					      data->bulk_out),
 			      buffer, USBTMC_HEADER_SIZE,
@@ -724,7 +724,7 @@ static ssize_t usbtmc_read(struct file *filp, char __user *buf,
 
 	while (remaining > 0) {
 		/* Send bulk URB */
-		retval = usb_bulk_msg(data->usb_dev,
+		retval = usb_bulk_msg_killable(data->usb_dev,
 				      usb_rcvbulkpipe(data->usb_dev,
 						      data->bulk_in),
 				      buffer, USBTMC_SIZE_IOBUFFER, &actual,
@@ -897,7 +897,7 @@ static ssize_t usbtmc_write(struct file *filp, const char __user *buf,
 		memset(buffer + USBTMC_HEADER_SIZE + this_part, 0, n_bytes - (USBTMC_HEADER_SIZE + this_part));
 
 		do {
-			retval = usb_bulk_msg(data->usb_dev,
+			retval = usb_bulk_msg_killable(data->usb_dev,
 					      usb_sndbulkpipe(data->usb_dev,
 							      data->bulk_out),
 					      buffer, n_bytes,
@@ -1017,7 +1017,7 @@ usbtmc_clear_check_status:
 			dev_dbg(dev, "Reading from bulk in EP\n");
 
 			actual = 0;
-			rv = usb_bulk_msg(data->usb_dev,
+			rv = usb_bulk_msg_killable(data->usb_dev,
 					  usb_rcvbulkpipe(data->usb_dev,
 							  data->bulk_in),
 					  buffer, USBTMC_SIZE_IOBUFFER,
