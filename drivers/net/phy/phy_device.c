@@ -1072,7 +1072,6 @@ int phy_attach_direct(struct net_device *dev, struct phy_device *phydev,
 		goto error;
 
 	phy_resume(phydev);
-	phy_led_triggers_register(phydev);
 
 	return err;
 
@@ -1152,8 +1151,6 @@ void phy_detach(struct phy_device *phydev)
 	phydev->attached_dev->phydev = NULL;
 	phydev->attached_dev = NULL;
 	phydev->phylink = NULL;
-
-	phy_led_triggers_unregister(phydev);
 
 	if (phydev->mdio.dev.driver)
 		module_put(phydev->mdio.dev.driver->owner);
@@ -1904,6 +1901,10 @@ static int phy_probe(struct device *dev)
 
 	mutex_unlock(&phydev->lock);
 
+	/* Register the PHY LED triggers */
+	if (!err)
+		phy_led_triggers_register(phydev);
+
 	return err;
 }
 
@@ -1912,6 +1913,8 @@ static int phy_remove(struct device *dev)
 	struct phy_device *phydev = to_phy_device(dev);
 
 	cancel_delayed_work_sync(&phydev->state_queue);
+
+	phy_led_triggers_unregister(phydev);
 
 	mutex_lock(&phydev->lock);
 	phydev->state = PHY_DOWN;
