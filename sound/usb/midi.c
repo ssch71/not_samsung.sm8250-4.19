@@ -1482,6 +1482,7 @@ static void snd_usbmidi_free(struct snd_usb_midi *umidi)
 			snd_usbmidi_in_endpoint_delete(ep->in);
 	}
 	mutex_destroy(&umidi->mutex);
+	del_timer_sync(&umidi->error_timer);
 	kfree(umidi);
 }
 
