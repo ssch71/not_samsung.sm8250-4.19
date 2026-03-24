@@ -751,6 +751,9 @@ static ssize_t driver_override_store(struct device *dev,
 	}
 	device_unlock(dev);
 
+	/* ->match() reads it without the device lock */
+	if (old)
+		synchronize_rcu();
 	kfree(old);
 
 	return count;

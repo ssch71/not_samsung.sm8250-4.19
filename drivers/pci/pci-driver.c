@@ -254,10 +254,20 @@ static const struct pci_device_id *pci_match_device(struct pci_driver *drv,
 {
 	struct pci_dynid *dynid;
 	const struct pci_device_id *found_id = NULL;
+	const char *override;
+	bool match = false;
 
 	/* When driver_override is set, only bind to the matching driver */
-	if (dev->driver_override && strcmp(dev->driver_override, drv->name))
-		return NULL;
+	rcu_read_lock();
+	override = READ_ONCE(dev->driver_override);
+	if (override) {
+		match = !strcmp(override, drv->name);
+		if (!match) {
+			rcu_read_unlock();
+			return NULL;
+		}
+	}
+	rcu_read_unlock();
 
 	/* Look at the dynamic ids first, before the static ones */
 	spin_lock(&drv->dynids.lock);
@@ -274,7 +284,7 @@ static const struct pci_device_id *pci_match_device(struct pci_driver *drv,
 		found_id = pci_match_id(drv->id_table, dev);
 
 	/* driver_override will always match, send a dummy id */
-	if (!found_id && dev->driver_override)
+	if (!found_id && match)
 		found_id = &pci_device_id_any;
 
 	return found_id;
