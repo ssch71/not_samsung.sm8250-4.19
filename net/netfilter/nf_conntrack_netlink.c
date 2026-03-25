@@ -3241,6 +3241,10 @@ ctnetlink_alloc_expect(const struct nlattr * const cda[], struct nf_conn *ct,
 		if (class > helper->expect_class_max)
 			return ERR_PTR(-EINVAL);
 	}
+	if (cda[CTA_EXPECT_FLAGS] &&
+	    (ntohl(nla_get_be32(cda[CTA_EXPECT_FLAGS])) & ~NF_CT_EXPECT_MASK))
+		return ERR_PTR(-EINVAL);
+
 	exp = nf_ct_expect_alloc(ct);
 	if (!exp)
 		return ERR_PTR(-ENOMEM);

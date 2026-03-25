@@ -1295,6 +1295,12 @@ static int nlattr_to_tcp(struct nlattr *cda[], struct nf_conn *ct)
 	    nla_get_u8(tb[CTA_PROTOINFO_TCP_STATE]) >= TCP_CONNTRACK_MAX)
 		return -EINVAL;
 
+	if ((tb[CTA_PROTOINFO_TCP_WSCALE_ORIGINAL] &&
+	     nla_get_u8(tb[CTA_PROTOINFO_TCP_WSCALE_ORIGINAL]) > TCP_MAX_WSCALE) ||
+	    (tb[CTA_PROTOINFO_TCP_WSCALE_REPLY] &&
+	     nla_get_u8(tb[CTA_PROTOINFO_TCP_WSCALE_REPLY]) > TCP_MAX_WSCALE))
+		return -EINVAL;
+
 	spin_lock_bh(&ct->lock);
 	if (tb[CTA_PROTOINFO_TCP_STATE])
 		ct->proto.tcp.state = nla_get_u8(tb[CTA_PROTOINFO_TCP_STATE]);
