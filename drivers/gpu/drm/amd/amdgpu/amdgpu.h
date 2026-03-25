@@ -1017,16 +1017,23 @@ struct amdgpu_cs_parser {
 };
 
 static inline u32 amdgpu_get_ib_value(struct amdgpu_cs_parser *p,
-				      uint32_t ib_idx, int idx)
+				      uint32_t ib_idx, uint32_t idx)
 {
-	return p->job->ibs[ib_idx].ptr[idx];
+	struct amdgpu_ib *ib = &p->job->ibs[ib_idx];
+
+	if (idx < ib->length_dw)
+		return ib->ptr[idx];
+	return 0;
 }
 
 static inline void amdgpu_set_ib_value(struct amdgpu_cs_parser *p,
-				       uint32_t ib_idx, int idx,
+				       uint32_t ib_idx, uint32_t idx,
 				       uint32_t value)
 {
-	p->job->ibs[ib_idx].ptr[idx] = value;
+	struct amdgpu_ib *ib = &p->job->ibs[ib_idx];
+
+	if (idx < ib->length_dw)
+		ib->ptr[idx] = value;
 }
 
 /*
