@@ -3237,6 +3237,7 @@ ctnetlink_alloc_expect(const struct nlattr * const cda[], struct nf_conn *ct,
 		       struct nf_conntrack_tuple *mask)
 {
 	u_int32_t class = 0;
+	struct nf_conntrack_helper *master_helper;
 	struct nf_conntrack_expect *exp;
 	struct nf_conn_help *help;
 	int err;
@@ -3245,9 +3246,16 @@ ctnetlink_alloc_expect(const struct nlattr * const cda[], struct nf_conn *ct,
 	if (!help)
 		return ERR_PTR(-EOPNOTSUPP);
 
-	if (cda[CTA_EXPECT_CLASS] && helper) {
+	/* The class selects a policy of the master's helper, not of the one
+	 * that is assigned to the expected connection.
+	 */
+	master_helper = rcu_dereference(help->helper);
+	if (!master_helper)
+		return ERR_PTR(-EOPNOTSUPP);
+
+	if (cda[CTA_EXPECT_CLASS]) {
 		class = ntohl(nla_get_be32(cda[CTA_EXPECT_CLASS]));
-		if (class > helper->expect_class_max)
+		if (class > master_helper->expect_class_max)
 			return ERR_PTR(-EINVAL);
 	}
 	if (cda[CTA_EXPECT_FLAGS] &&
