@@ -51,15 +51,17 @@ static int erofs_fill_dentries(struct inode *dir, struct dir_context *ctx,
 		nameoff = le16_to_cpu(de->nameoff);
 		de_name = (char *)dentry_blk + nameoff;
 
-		/* the last dirent in the block? */
-		if (de + 1 >= end)
-			de_namelen = strnlen(de_name, maxsize - nameoff);
-		else
+		/* non-trailing dirent in the directory block? */
+		if (de + 1 < end)
 			de_namelen = le16_to_cpu(de[1].nameoff) - nameoff;
+		else if (maxsize <= nameoff)
+			de_namelen = 0;
+		else
+			de_namelen = strnlen(de_name, maxsize - nameoff);
 
-		/* a corrupted entry is found */
-		if (nameoff + de_namelen > maxsize ||
-		    de_namelen > EROFS_NAME_LEN) {
+		/* a corrupted entry is found (including negative namelen) */
+		if (!de_namelen || de_namelen > EROFS_NAME_LEN ||
+		    nameoff + de_namelen > maxsize) {
 			erofs_err(dir->i_sb, "bogus dirent @ nid %llu",
 				  EROFS_I(dir)->nid);
 			DBG_BUGON(1);
