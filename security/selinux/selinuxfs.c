@@ -73,7 +73,6 @@ struct selinux_fs_info {
 	unsigned int *bool_pending_values;
 	struct dentry *class_dir;
 	unsigned long last_class_ino;
-	bool policy_opened;
 	struct dentry *policycap_dir;
 	struct mutex mutex;
 	unsigned long last_ino;
@@ -378,59 +377,41 @@ static int sel_open_policy(struct inode *inode, struct file *filp)
 	struct policy_load_memory *plm = NULL;
 	int rc;
 
-	BUG_ON(filp->private_data);
-
-	mutex_lock(&fsi->mutex);
-
 	rc = avc_has_perm(&selinux_state,
 			  current_sid(), SECINITSID_SECURITY,
 			  SECCLASS_SECURITY, SECURITY__READ_POLICY, NULL);
 	if (rc)
-		goto err;
+		return rc;
 
-	rc = -EBUSY;
-	if (fsi->policy_opened)
-		goto err;
-
-	rc = -ENOMEM;
 	plm = kzalloc(sizeof(*plm), GFP_KERNEL);
 	if (!plm)
-		goto err;
+		return -ENOMEM;
 
-	if (i_size_read(inode) != security_policydb_len(state)) {
-		inode_lock(inode);
-		i_size_write(inode, security_policydb_len(state));
-		inode_unlock(inode);
-	}
-
+	mutex_lock(&fsi->mutex);
 	rc = security_read_policy(state, &plm->data, &plm->len);
 	if (rc)
 		goto err;
-
-	fsi->policy_opened = 1;
+	if ((size_t)i_size_read(inode) != plm->len) {
+		inode_lock(inode);
+		i_size_write(inode, plm->len);
+		inode_unlock(inode);
+	}
+	mutex_unlock(&fsi->mutex);
 
 	filp->private_data = plm;
-
-	mutex_unlock(&fsi->mutex);
 
 	return 0;
 err:
 	mutex_unlock(&fsi->mutex);
 
-	if (plm)
-		vfree(plm->data);
+	vfree(plm->data);
 	kfree(plm);
 	return rc;
 }
 
 static int sel_release_policy(struct inode *inode, struct file *filp)
 {
-	struct selinux_fs_info *fsi = inode->i_sb->s_fs_info;
 	struct policy_load_memory *plm = filp->private_data;
-
-	BUG_ON(!plm);
-
-	fsi->policy_opened = 0;
 
 	vfree(plm->data);
 	kfree(plm);
