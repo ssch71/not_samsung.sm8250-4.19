@@ -284,14 +284,22 @@ static uint128_t mul_64_64(u64 left, u64 right)
 	return result;
 }
 
-static uint128_t add_128_128(uint128_t a, uint128_t b)
+/* Adds b to a, returns the carry out of the top. */
+static u64 add_128_128(uint128_t *a, uint128_t b)
 {
-	uint128_t result;
+	u64 low = a->m_low + b.m_low;
+	u64 high = a->m_high + b.m_high;
+	u64 carry = high < b.m_high;
 
-	result.m_low = a.m_low + b.m_low;
-	result.m_high = a.m_high + b.m_high + (result.m_low < a.m_low);
+	if (low < b.m_low) {
+		high++;
+		carry += !high;
+	}
 
-	return result;
+	a->m_low = low;
+	a->m_high = high;
+
+	return carry;
 }
 
 static void vli_mult(u64 *result, const u64 *left, const u64 *right,
@@ -317,8 +325,7 @@ static void vli_mult(u64 *result, const u64 *left, const u64 *right,
 
 			product = mul_64_64(left[i], right[k - i]);
 
-			r01 = add_128_128(r01, product);
-			r2 += (r01.m_high < product.m_high);
+			r2 += add_128_128(&r01, product);
 		}
 
 		result[k] = r01.m_low;
@@ -356,8 +363,7 @@ static void vli_square(u64 *result, const u64 *left, unsigned int ndigits)
 				product.m_low <<= 1;
 			}
 
-			r01 = add_128_128(r01, product);
-			r2 += (r01.m_high < product.m_high);
+			r2 += add_128_128(&r01, product);
 		}
 
 		result[k] = r01.m_low;
