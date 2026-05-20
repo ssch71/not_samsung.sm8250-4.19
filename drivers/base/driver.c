@@ -68,6 +68,8 @@ int driver_set_override(struct device *dev, const char **override,
 		old = *override;
 		*override = NULL;
 		device_unlock(dev);
+		if (old)
+			synchronize_rcu();
 		kfree(old);
 
 		return 0;
@@ -92,6 +94,9 @@ int driver_set_override(struct device *dev, const char **override,
 	}
 	device_unlock(dev);
 
+	/* ->match() reads it without the device lock */
+	if (old)
+		synchronize_rcu();
 	kfree(old);
 
 	return 0;
