@@ -1076,6 +1076,21 @@ fb_set_var(struct fb_info *info, struct fb_var_screeninfo *var)
 }
 EXPORT_SYMBOL(fb_set_var);
 
+/* Called with the console lock and the fb_info lock held. */
+int fb_set_var_from_user(struct fb_info *info, struct fb_var_screeninfo *var)
+{
+	int ret = fbcon_modechange_possible(info, var);
+
+	if (!ret) {
+		info->flags |= FBINFO_MISC_USEREVENT;
+		ret = fb_set_var(info, var);
+		info->flags &= ~FBINFO_MISC_USEREVENT;
+	}
+
+	return ret;
+}
+EXPORT_SYMBOL(fb_set_var_from_user);
+
 int
 fb_blank(struct fb_info *info, int blank)
 {	
@@ -1138,12 +1153,7 @@ static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 			console_unlock();
 			return -ENODEV;
 		}
-		ret = fbcon_modechange_possible(info, &var);
-		if (!ret) {
-			info->flags |= FBINFO_MISC_USEREVENT;
-			ret = fb_set_var(info, &var);
-			info->flags &= ~FBINFO_MISC_USEREVENT;
-		}
+		ret = fb_set_var_from_user(info, &var);
 		unlock_fb_info(info);
 		console_unlock();
 		if (!ret && copy_to_user(argp, &var, sizeof(var)))
