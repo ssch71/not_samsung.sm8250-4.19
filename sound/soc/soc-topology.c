@@ -1653,6 +1653,29 @@ static int soc_tplg_dapm_complete(struct soc_tplg *tplg)
 	return 0;
 }
 
+static int soc_tplg_check_name(const char *name)
+{
+	if (strnlen(name, SNDRV_CTL_ELEM_ID_NAME_MAXLEN) ==
+	    SNDRV_CTL_ELEM_ID_NAME_MAXLEN)
+		return -EINVAL;
+
+	return 0;
+}
+
+/* Check the names of an element before anything is allocated for it. */
+static int soc_tplg_check_caps(struct snd_soc_tplg_stream_caps *caps,
+			       bool playback, bool capture)
+{
+	int ret = 0;
+
+	if (playback)
+		ret = soc_tplg_check_name(caps[SND_SOC_TPLG_STREAM_PLAYBACK].name);
+	if (!ret && capture)
+		ret = soc_tplg_check_name(caps[SND_SOC_TPLG_STREAM_CAPTURE].name);
+
+	return ret;
+}
+
 static void set_stream_info(struct snd_soc_pcm_stream *stream,
 	struct snd_soc_tplg_stream_caps *caps)
 {
@@ -1692,11 +1715,18 @@ static int soc_tplg_dai_create(struct soc_tplg *tplg,
 	struct snd_soc_tplg_stream_caps *caps;
 	int ret;
 
+	ret = soc_tplg_check_name(pcm->dai_name);
+	if (!ret)
+		ret = soc_tplg_check_caps(pcm->caps, pcm->playback,
+					  pcm->capture);
+	if (ret)
+		return ret;
+
 	dai_drv = kzalloc(sizeof(struct snd_soc_dai_driver), GFP_KERNEL);
 	if (dai_drv == NULL)
 		return -ENOMEM;
 
-	if (strlen(pcm->dai_name))
+	if (pcm->dai_name[0])
 		dai_drv->name = kstrdup(pcm->dai_name, GFP_KERNEL);
 	dai_drv->id = pcm->dai_id;
 
@@ -1762,17 +1792,23 @@ static int soc_tplg_fe_link_create(struct soc_tplg *tplg,
 	struct snd_soc_dai_link *link;
 	int ret;
 
+	ret = soc_tplg_check_name(pcm->pcm_name);
+	if (!ret)
+		ret = soc_tplg_check_name(pcm->dai_name);
+	if (ret)
+		return ret;
+
 	link = kzalloc(sizeof(struct snd_soc_dai_link), GFP_KERNEL);
 	if (link == NULL)
 		return -ENOMEM;
 
-	if (strlen(pcm->pcm_name)) {
+	if (pcm->pcm_name[0]) {
 		link->name = kstrdup(pcm->pcm_name, GFP_KERNEL);
 		link->stream_name = kstrdup(pcm->pcm_name, GFP_KERNEL);
 	}
 	link->id = pcm->pcm_id;
 
-	if (strlen(pcm->dai_name))
+	if (pcm->dai_name[0])
 		link->cpu_dai_name = kstrdup(pcm->dai_name, GFP_KERNEL);
 
 	link->codec_name = "snd-soc-dummy";
@@ -2192,6 +2228,12 @@ static int soc_tplg_dai_config(struct soc_tplg *tplg,
 	struct snd_soc_pcm_stream *stream;
 	struct snd_soc_tplg_stream_caps *caps;
 	int ret;
+
+	ret = soc_tplg_check_name(d->dai_name);
+	if (!ret)
+		ret = soc_tplg_check_caps(d->caps, d->playback, d->capture);
+	if (ret)
+		return ret;
 
 	dai_component.dai_name = d->dai_name;
 	dai = snd_soc_find_dai(&dai_component);
