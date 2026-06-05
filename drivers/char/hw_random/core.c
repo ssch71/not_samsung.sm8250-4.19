@@ -501,8 +501,10 @@ int hwrng_register(struct hwrng *rng)
 		 * chosen by userspace.
 		 */
 		err = set_current_rng(rng);
-		if (err)
+		if (err) {
+			list_del_init(&rng->list);
 			goto out_unlock;
+		}
 	}
 
 	if (old_rng && !rng->init) {
