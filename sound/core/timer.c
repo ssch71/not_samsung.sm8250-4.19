@@ -1800,13 +1800,18 @@ static int snd_timer_user_params(struct file *file,
 	int err;
 
 	tu = file->private_data;
-	if (!tu->timeri)
-		return -EBADFD;
-	t = tu->timeri->timer;
-	if (!t)
-		return -EBADFD;
 	if (copy_from_user(&params, _params, sizeof(params)))
 		return -EFAULT;
+	mutex_lock(&register_mutex);
+	if (!tu->timeri) {
+		mutex_unlock(&register_mutex);
+		return -EBADFD;
+	}
+	t = tu->timeri->timer;
+	if (!t) {
+		mutex_unlock(&register_mutex);
+		return -EBADFD;
+	}
 	if (!(t->hw.flags & SNDRV_TIMER_HW_SLAVE)) {
 		u64 resolution;
 
@@ -1887,6 +1892,7 @@ static int snd_timer_user_params(struct file *file,
 	spin_unlock_irq(&tu->qlock);
 	err = 0;
  _end:
+	mutex_unlock(&register_mutex);
 	if (copy_to_user(_params, &params, sizeof(params)))
 		return -EFAULT;
 	return err;
