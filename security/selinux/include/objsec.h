@@ -72,6 +72,7 @@ struct file_security_struct {
 	u32 fown_sid;		/* SID of file owner (for SIGIO) */
 	u32 isid;		/* SID of inode at the time of file open */
 	u32 pseqno;		/* Policy seqno at the time of file open */
+	u32 uf_sid;		/* backing file: sid of the user file */
 };
 
 struct superblock_security_struct {

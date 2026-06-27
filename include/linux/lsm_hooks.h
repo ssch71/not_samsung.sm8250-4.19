@@ -476,6 +476,14 @@
  *	Check permissions for a mmap operation at @addr.
  *	@addr contains virtual address that will be used for the operation.
  *	Return 0 if permission is granted.
+ * @mmap_backing_file:
+ *	Check permissions for a mmap operation on a backing file of a stacked
+ *	filesystem.  It is called after mmap_file, which has checked the user
+ *	file, and @vma->vm_file is @backing_file already.
+ *	@vma contains the memory region.
+ *	@backing_file contains the file of the underlying filesystem.
+ *	@user_file contains the file that the user has opened.
+ *	Return 0 if permission is granted.
  * @mmap_file :
  *	Check permissions for a mmap operation.  The @file may be NULL, e.g.
  *	if mapping anonymous memory.
@@ -1574,6 +1582,9 @@ union security_list_options {
 	int (*mmap_addr)(unsigned long addr);
 	int (*mmap_file)(struct file *file, unsigned long reqprot,
 				unsigned long prot, unsigned long flags);
+	int (*mmap_backing_file)(struct vm_area_struct *vma,
+				struct file *backing_file,
+				struct file *user_file);
 	int (*file_mprotect)(struct vm_area_struct *vma, unsigned long reqprot,
 				unsigned long prot);
 	int (*file_lock)(struct file *file, unsigned int cmd);
@@ -1872,6 +1883,7 @@ struct security_hook_heads {
 	struct hlist_head file_ioctl_compat;
 	struct hlist_head mmap_addr;
 	struct hlist_head mmap_file;
+	struct hlist_head mmap_backing_file;
 	struct hlist_head file_mprotect;
 	struct hlist_head file_lock;
 	struct hlist_head file_fcntl;
