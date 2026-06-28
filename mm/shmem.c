@@ -3107,6 +3107,7 @@ static int shmem_symlink(struct inode *dir, struct dentry *dentry, const char *s
 		inode->i_mapping->a_ops = &shmem_aops;
 		inode->i_op = &shmem_symlink_inode_operations;
 		memcpy(page_address(page), symname, len);
+		memset(page_address(page) + len, 0, PAGE_SIZE - len);
 		SetPageUptodate(page);
 		set_page_dirty(page);
 		unlock_page(page);
