@@ -89,22 +89,27 @@ void framebuffer_release(struct fb_info *info)
 }
 EXPORT_SYMBOL(framebuffer_release);
 
+static int activate_locked(struct fb_info *fb_info,
+			   struct fb_var_screeninfo *var)
+{
+	var->activate |= FB_ACTIVATE_FORCE;
+	return fb_set_var_from_user(fb_info, var);
+}
+
 static int activate(struct fb_info *fb_info, struct fb_var_screeninfo *var)
 {
 	int err;
 
-	var->activate |= FB_ACTIVATE_FORCE;
 	console_lock();
 	if (!lock_fb_info(fb_info)) {
 		console_unlock();
 		return -ENODEV;
 	}
-	err = fb_set_var_from_user(fb_info, var);
+	err = activate_locked(fb_info, var);
 	unlock_fb_info(fb_info);
 	console_unlock();
-	if (err)
-		return err;
-	return 0;
+
+	return err;
 }
 
 static int mode_string(char *buf, size_t size, unsigned int offset,
@@ -146,6 +151,13 @@ static ssize_t store_mode(struct device *device, struct device_attribute *attr,
 
 	memset(&var, 0, sizeof(var));
 
+	console_lock();
+	if (!lock_fb_info(fb_info)) {
+		console_unlock();
+		return -ENODEV;
+	}
+
+	err = -EINVAL;
 	list_for_each(pos, &fb_info->modelist) {
 		modelist = list_entry(pos, struct fb_modelist, list);
 		mode = &modelist->mode;
@@ -154,24 +166,38 @@ static ssize_t store_mode(struct device *device, struct device_attribute *attr,
 
 			var = fb_info->var;
 			fb_videomode_to_var(&var, mode);
-			if ((err = activate(fb_info, &var)))
-				return err;
-			fb_info->mode = mode;
-			return count;
+			err = activate_locked(fb_info, &var);
+			if (!err)
+				fb_info->mode = mode;
+			break;
 		}
 	}
-	return -EINVAL;
+
+	unlock_fb_info(fb_info);
+	console_unlock();
+
+	return err ? err : count;
 }
 
 static ssize_t show_mode(struct device *device, struct device_attribute *attr,
 			 char *buf)
 {
 	struct fb_info *fb_info = dev_get_drvdata(device);
+	struct fb_videomode mode;
+	bool have_mode = false;
 
-	if (!fb_info->mode)
+	if (!lock_fb_info(fb_info))
+		return -ENODEV;
+	if (fb_info->mode) {
+		mode = *fb_info->mode;
+		have_mode = true;
+	}
+	unlock_fb_info(fb_info);
+
+	if (!have_mode)
 		return 0;
 
-	return mode_string(buf, PAGE_SIZE, 0, fb_info->mode);
+	return mode_string(buf, PAGE_SIZE, 0, &mode);
 }
 
 static ssize_t store_modes(struct device *device,
@@ -222,6 +248,9 @@ static ssize_t show_modes(struct device *device, struct device_attribute *attr,
 	struct fb_modelist *modelist;
 	const struct fb_videomode *mode;
 
+	if (!lock_fb_info(fb_info))
+		return -ENODEV;
+
 	i = 0;
 	list_for_each(pos, &fb_info->modelist) {
 		modelist = list_entry(pos, struct fb_modelist, list);
@@ -230,6 +259,8 @@ static ssize_t show_modes(struct device *device, struct device_attribute *attr,
 		if (i >= PAGE_SIZE - 1)
 			break;
 	}
+	unlock_fb_info(fb_info);
+
 	return i;
 }
 
