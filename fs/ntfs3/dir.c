@@ -582,6 +582,9 @@ static int ntfs_dir_count(struct inode *dir, bool *is_empty, size_t *dirs,
 			if (fname->type == FILE_NAME_DOS)
 				continue;
 
+			if (sizeof(struct NTFS_DE) + fname_full_size(fname) > e_size)
+				continue;
+
 			if (is_empty) {
 				*is_empty = false;
 				if (!dirs && !files)
