@@ -16,6 +16,7 @@
 
 #include "f2fs.h"
 #include "node.h"
+#include "xattr.h"
 #include "segment.h"
 
 #include <trace/events/f2fs.h>
@@ -202,6 +203,11 @@ static bool sanity_check_inode(struct inode *inode, struct page *node_page)
 {
 	struct f2fs_sb_info *sbi = F2FS_I_SB(inode);
 	struct f2fs_inode_info *fi = F2FS_I(inode);
+	/* the limit of the inline_xattr_size mount option */
+	const size_t max_xattr_size = DEF_ADDRS_PER_INODE -
+				F2FS_TOTAL_EXTRA_ATTR_SIZE / sizeof(__le32) -
+				DEF_INLINE_RESERVED_SIZE -
+				MIN_INLINE_DENTRY_SIZE / sizeof(__le32);
 	unsigned long long iblocks;
 
 	iblocks = le64_to_cpu(F2FS_INODE(node_page)->i_blocks);
@@ -251,6 +257,21 @@ static bool sanity_check_inode(struct inode *inode, struct page *node_page)
 			"max: %zu",
 			__func__, inode->i_ino, fi->i_extra_isize,
 			F2FS_TOTAL_EXTRA_ATTR_SIZE);
+		return false;
+	}
+
+	if (f2fs_sb_has_flexible_inline_xattr(sbi->sb) &&
+			(fi->i_inline_xattr_size > max_xattr_size ||
+			(f2fs_has_inline_xattr(inode) &&
+			fi->i_inline_xattr_size <
+				sizeof(struct f2fs_xattr_header) / sizeof(__le32)))) {
+		set_sbi_flag(sbi, SBI_NEED_FSCK);
+		f2fs_msg(sbi->sb, KERN_WARNING,
+			"%s: inode (ino=%lx) has corrupted "
+			"i_inline_xattr_size: %d, min: %zu, max: %zu",
+			__func__, inode->i_ino, fi->i_inline_xattr_size,
+			sizeof(struct f2fs_xattr_header) / sizeof(__le32),
+			max_xattr_size);
 		return false;
 	}
 
