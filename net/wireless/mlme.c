@@ -117,6 +117,11 @@ void cfg80211_rx_mlme_mgmt(struct net_device *dev, const u8 *buf, size_t len)
 	if (WARN_ON(len < 2))
 		return;
 
+	/* deauth and disassoc have a reason code */
+	if (!ieee80211_is_auth(mgmt->frame_control) &&
+	    len < offsetofend(struct ieee80211_mgmt, u.deauth.reason_code))
+		return;
+
 	if (ieee80211_is_auth(mgmt->frame_control))
 		cfg80211_process_auth(wdev, buf, len);
 	else if (ieee80211_is_deauth(mgmt->frame_control))
@@ -177,6 +182,9 @@ void cfg80211_tx_mlme_mgmt(struct net_device *dev, const u8 *buf, size_t len)
 	trace_cfg80211_tx_mlme_mgmt(dev, buf, len);
 
 	if (WARN_ON(len < 2))
+		return;
+
+	if (len < offsetofend(struct ieee80211_mgmt, u.deauth.reason_code))
 		return;
 
 	if (ieee80211_is_deauth(mgmt->frame_control))
