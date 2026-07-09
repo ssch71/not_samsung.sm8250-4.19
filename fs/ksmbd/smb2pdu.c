@@ -6901,7 +6901,7 @@ static int set_file_disposition_info(struct ksmbd_work *work,
 
 	inode = file_inode(fp->filp);
 	if (file_info->DeletePending) {
-		if (S_ISDIR(inode->i_mode)) {
+		if (S_ISDIR(inode->i_mode) && !ksmbd_stream_fd(fp)) {
 			mutex_lock(&fp->readdir_lock);
 			err = ksmbd_vfs_empty_dir(fp);
 			mutex_unlock(&fp->readdir_lock);
