@@ -8919,6 +8919,11 @@ int smb2_ioctl(struct ksmbd_work *work)
 	{
 		struct file_object_buf_type1_ioctl_rsp *obj_buf;
 
+		if (out_buf_len < sizeof(struct file_object_buf_type1_ioctl_rsp)) {
+			ret = -EINVAL;
+			goto out;
+		}
+
 		nbytes = sizeof(struct file_object_buf_type1_ioctl_rsp);
 		obj_buf = (struct file_object_buf_type1_ioctl_rsp *)
 			&rsp->Buffer[0];
@@ -9116,6 +9121,11 @@ int smb2_ioctl(struct ksmbd_work *work)
 	{
 		struct reparse_data_buffer *reparse_ptr;
 		struct ksmbd_file *fp;
+
+		if (out_buf_len < sizeof(struct reparse_data_buffer)) {
+			ret = -EINVAL;
+			goto out;
+		}
 
 		reparse_ptr = (struct reparse_data_buffer *)&rsp->Buffer[0];
 		fp = ksmbd_lookup_fd_fast(work, id);
