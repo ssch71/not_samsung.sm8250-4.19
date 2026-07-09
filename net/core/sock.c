@@ -1723,6 +1723,8 @@ struct sock *sk_clone_lock(const struct sock *sk, const gfp_t priority)
 
 		cgroup_sk_clone(&newsk->sk_cgrp_data);
 
+		RCU_INIT_POINTER(newsk->sk_reuseport_cb, NULL);
+
 		rcu_read_lock();
 		filter = rcu_dereference(sk->sk_filter);
 		if (filter != NULL)
@@ -1745,7 +1747,6 @@ struct sock *sk_clone_lock(const struct sock *sk, const gfp_t priority)
 			newsk = NULL;
 			goto out;
 		}
-		RCU_INIT_POINTER(newsk->sk_reuseport_cb, NULL);
 
 		newsk->sk_err	   = 0;
 		newsk->sk_err_soft = 0;
