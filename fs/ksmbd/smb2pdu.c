@@ -2694,7 +2694,7 @@ static void smb2_new_xattrs(struct ksmbd_tree_connect *tcon, const struct path *
 static void smb2_update_xattrs(struct ksmbd_tree_connect *tcon,
 			       const struct path *path, struct ksmbd_file *fp)
 {
-	struct xattr_dos_attrib da;
+	struct xattr_dos_attrib da = {0};
 	int rc;
 
 	fp->f_ci->m_fattr &= ~(ATTR_HIDDEN_LE | ATTR_SYSTEM_LE);
@@ -8815,7 +8815,7 @@ static inline int fsctl_set_sparse(struct ksmbd_work *work, u64 id,
 	    test_share_config_flag(work->tcon->share_conf,
 				   KSMBD_SHARE_FLAG_STORE_DOS_ATTRS)) {
 		const struct cred *saved_cred;
-		struct xattr_dos_attrib da;
+		struct xattr_dos_attrib da = {0};
 
 		ret = compat_ksmbd_vfs_get_dos_attrib_xattr(&fp->filp->f_path,
 							    fp->filp->f_path.dentry,
