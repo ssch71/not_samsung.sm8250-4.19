@@ -737,8 +737,10 @@ more_data:
 			msg->apply_bytes -= send;
 		sk_msg_return_zero(sk, msg, send);
 		msg->sg.size -= send;
+		sock_hold(sk_redir);
 		release_sock(sk);
 		err = tcp_bpf_sendmsg_redir(sk_redir, &msg_redir, send, flags);
+		sock_put(sk_redir);
 		lock_sock(sk);
 		if (err < 0) {
 			*copied -= sk_msg_free_nocharge(sk, &msg_redir);

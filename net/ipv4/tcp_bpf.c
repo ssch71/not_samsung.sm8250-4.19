@@ -361,8 +361,10 @@ more_data:
 			psock->cork = NULL;
 		}
 		sk_msg_return(sk, msg, tosend);
+		sock_hold(sk_redir);
 		release_sock(sk);
 		ret = tcp_bpf_sendmsg_redir(sk_redir, msg, tosend, flags);
+		sock_put(sk_redir);
 		lock_sock(sk);
 		if (unlikely(ret < 0)) {
 			int free = sk_msg_free_nocharge(sk, msg);
