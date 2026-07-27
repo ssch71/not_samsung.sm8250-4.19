@@ -1421,7 +1421,7 @@ int migrate_pages(struct list_head *from, new_page_t get_new_page,
 
 		list_for_each_entry_safe(page, page2, from, lru) {
 retry:
-			cond_resched();
+			cond_resched_tasks_rcu_qs();
 
 			if (PageHuge(page))
 				rc = unmap_and_move_huge_page(get_new_page,
