@@ -3061,10 +3061,12 @@ static int adjust_ptr_min_max_vals(struct bpf_verifier_env *env,
 		return -EACCES;
 	}
 
-	/* In case of 'scalar += pointer', dst_reg inherits pointer type and id.
-	 * The id may be overwritten later if we create a new variable offset.
+	/* In case of 'scalar += pointer', dst_reg inherits pointer type, id
+	 * and frame.  The id may be overwritten later if we create a new
+	 * variable offset.
 	 */
 	dst_reg->type = ptr_reg->type;
+	dst_reg->frameno = ptr_reg->frameno;
 	dst_reg->id = ptr_reg->id;
 
 	if (!check_reg_sane_offset(env, off_reg, ptr_reg->type) ||
