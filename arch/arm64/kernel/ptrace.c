@@ -609,6 +609,28 @@ static int gpr_get(struct task_struct *target,
 	return user_regset_copyout(&pos, &count, &kbuf, &ubuf, uregs, 0, -1);
 }
 
+/*
+ * Seccomp, audit and the restart path take the first argument of a system call
+ * from orig_x0, while it is dispatched with x0. Keep them in sync when a tracer
+ * updates the registers in a seccomp stop: the filters run again after that.
+ * The syscall-entry-stop is handled in syscall_trace_enter().
+ */
+static void update_syscall_orig_x0_after_ptrace(struct task_struct *target)
+{
+	struct pt_regs *regs = task_pt_regs(target);
+	siginfo_t *info = target->last_siginfo;
+
+	if (regs->syscallno == NO_SYSCALL)
+		return;
+
+	/* For compat tasks, orig_r0 is provided directly through GPR 17. */
+	if (is_compat_thread(task_thread_info(target)))
+		return;
+
+	if (info && info->si_code == (SIGTRAP | (PTRACE_EVENT_SECCOMP << 8)))
+		regs->orig_x0 = regs->regs[0];
+}
+
 static int gpr_set(struct task_struct *target, const struct user_regset *regset,
 		   unsigned int pos, unsigned int count,
 		   const void *kbuf, const void __user *ubuf)
@@ -624,6 +646,7 @@ static int gpr_set(struct task_struct *target, const struct user_regset *regset,
 		return -EINVAL;
 
 	task_pt_regs(target)->user_regs = newregs;
+	update_syscall_orig_x0_after_ptrace(target);
 	return 0;
 }
 
@@ -762,6 +785,7 @@ static int system_call_set(struct task_struct *target,
 		return ret;
 
 	task_pt_regs(target)->syscallno = syscallno;
+	update_syscall_orig_x0_after_ptrace(target);
 	return ret;
 }
 
@@ -1668,8 +1692,12 @@ static void tracehook_report_syscall(struct pt_regs *regs,
 
 int syscall_trace_enter(struct pt_regs *regs)
 {
-	if (test_thread_flag(TIF_SYSCALL_TRACE))
+	if (test_thread_flag(TIF_SYSCALL_TRACE)) {
 		tracehook_report_syscall(regs, PTRACE_SYSCALL_ENTER);
+		/* The tracer may have changed the first argument */
+		if (regs->syscallno != NO_SYSCALL && !is_compat_task())
+			regs->orig_x0 = regs->regs[0];
+	}
 
 	/* Do the secure computing after ptrace; failures should be fast. */
 	if (secure_computing(NULL) == -1)
