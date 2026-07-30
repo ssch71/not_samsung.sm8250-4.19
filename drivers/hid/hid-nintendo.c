@@ -588,10 +588,6 @@ static int joycon_input_create(struct joycon_ctlr *ctlr)
 					     joycon_button_inputs_r[i]);
 	}
 
-	ret = input_register_device(ctlr->input);
-	if (ret)
-		return ret;
-
 	/* Set the default controller player leds based on controller number */
 	mutex_lock(&joycon_input_num_mutex);
 	mutex_lock(&ctlr->output_mutex);
@@ -602,6 +598,10 @@ static int joycon_input_create(struct joycon_ctlr *ctlr)
 	if (++input_num > 4)
 		input_num = 1;
 	mutex_unlock(&joycon_input_num_mutex);
+
+	ret = input_register_device(ctlr->input);
+	if (ret)
+		return ret;
 
 	return 0;
 }
