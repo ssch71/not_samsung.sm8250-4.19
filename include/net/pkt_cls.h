@@ -272,7 +272,7 @@ static inline int tcf_exts_init(struct tcf_exts *exts, int action, int police)
 	exts->nr_actions = 0;
 	exts->net = NULL;
 	exts->actions = kcalloc(TCA_ACT_MAX_PRIO, sizeof(struct tc_action *),
-				GFP_KERNEL);
+				GFP_KERNEL_ACCOUNT);
 	if (!exts->actions)
 		return -ENOMEM;
 #endif
