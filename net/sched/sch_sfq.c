@@ -757,7 +757,9 @@ static int sfq_init(struct Qdisc *sch, struct nlattr *opt,
 	q->tail = NULL;
 	q->divisor = SFQ_DEFAULT_HASH_DIVISOR;
 	q->maxflows = SFQ_DEFAULT_FLOWS;
-	q->quantum = psched_mtu(qdisc_dev(sch));
+	/* slot->allot is a short, keep SFQ_ALLOT_SIZE(quantum) <= SHRT_MAX */
+	q->quantum = clamp_t(u32, psched_mtu(qdisc_dev(sch)),
+			     256, SHRT_MAX << SFQ_ALLOT_SHIFT);
 	q->scaled_quantum = SFQ_ALLOT_SIZE(q->quantum);
 	q->perturb_period = 0;
 	get_random_bytes(&q->perturbation, sizeof(q->perturbation));
