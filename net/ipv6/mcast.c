@@ -237,7 +237,8 @@ int ipv6_sock_mc_drop(struct sock *sk, int ifindex, const struct in6_addr *addr)
 		    ipv6_addr_equal(&mc_lst->addr, addr)) {
 			struct net_device *dev;
 
-			*lnk = mc_lst->next;
+			rcu_assign_pointer(*lnk,
+					   rtnl_dereference(mc_lst->next));
 
 			dev = __dev_get_by_index(net, mc_lst->ifindex);
 			if (dev) {
@@ -301,7 +302,8 @@ void __ipv6_sock_mc_close(struct sock *sk)
 	while ((mc_lst = rtnl_dereference(np->ipv6_mc_list)) != NULL) {
 		struct net_device *dev;
 
-		np->ipv6_mc_list = mc_lst->next;
+		rcu_assign_pointer(np->ipv6_mc_list,
+				   rtnl_dereference(mc_lst->next));
 
 		dev = __dev_get_by_index(net, mc_lst->ifindex);
 		if (dev) {
@@ -955,7 +957,7 @@ int __ipv6_dev_mc_dec(struct inet6_dev *idev, const struct in6_addr *addr)
 	for (map = &idev->mc_list; (ma = *map) != NULL; map = &ma->next) {
 		if (ipv6_addr_equal(&ma->mca_addr, addr)) {
 			if (--ma->mca_users == 0) {
-				*map = ma->next;
+				WRITE_ONCE(*map, ma->next);
 				write_unlock_bh(&idev->lock);
 
 				igmp6_group_dropped(ma);
