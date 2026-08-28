@@ -332,12 +332,19 @@ static int ksmbd_tcp_run_kthread(struct interface *iface)
 	int rc;
 	struct task_struct *kthread;
 
-	kthread = kthread_run(ksmbd_kthread_fn, (void *)iface, "ksmbd-%s",
+	kthread = kthread_create(ksmbd_kthread_fn, (void *)iface, "ksmbd-%s",
 			      iface->name);
 	if (IS_ERR(kthread)) {
 		rc = PTR_ERR(kthread);
 		return rc;
 	}
+
+	/*
+	 * The listener can exit after its socket is shutdown, so keep the
+	 * task_struct alive until the caller has stopped it.
+	 */
+	get_task_struct(kthread);
+	wake_up_process(kthread);
 	iface->ksmbd_kthread = kthread;
 
 	return 0;
@@ -673,6 +680,7 @@ static void tcp_stop_kthread(struct task_struct *kthread)
 		return;
 
 	ret = kthread_stop(kthread);
+	put_task_struct(kthread);
 	if (ret)
 		pr_err("failed to stop forker thread\n");
 }
