@@ -230,6 +230,7 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 	struct xfrm_state *x = NULL;
 	xfrm_address_t *daddr;
 	struct xfrm_mode *inner_mode;
+	struct xfrm_state_afinfo *inner_afinfo;
 	u32 mark = skb->mark;
 	unsigned int family = AF_UNSPEC;
 	int decaps = 0;
@@ -473,7 +474,11 @@ resume:
 		crypto_done = false;
 	} while (!err);
 
-	err = xfrm_rcv_cb(skb, family, x->type->proto, 0);
+	/* The callback may reset the secpath, which holds the state. */
+	inner_afinfo = x->inner_mode->afinfo;
+	nexthdr = x->type->proto;
+	err = xfrm_rcv_cb(skb, family, nexthdr, 0);
+	x = NULL;
 	if (err)
 		goto drop;
 
@@ -492,7 +497,7 @@ resume:
 		if (xo)
 			xfrm_gro = xo->flags & XFRM_GRO;
 
-		err = x->inner_mode->afinfo->transport_finish(skb, xfrm_gro || async);
+		err = inner_afinfo->transport_finish(skb, xfrm_gro || async);
 		if (xfrm_gro) {
 			if (skb->sp)
 				skb->sp->olen = 0;
