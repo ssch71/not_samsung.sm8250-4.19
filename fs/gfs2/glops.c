@@ -360,6 +360,8 @@ static int gfs2_dinode_in(struct gfs2_inode *ip, const void *buf)
 	i_uid_write(&ip->i_inode, be32_to_cpu(str->di_uid));
 	i_gid_write(&ip->i_inode, be32_to_cpu(str->di_gid));
 	set_nlink(&ip->i_inode, be32_to_cpu(str->di_nlink));
+	if (unlikely(be64_to_cpu(str->di_size) > ip->i_inode.i_sb->s_maxbytes))
+		goto corrupt;
 	i_size_write(&ip->i_inode, be64_to_cpu(str->di_size));
 	gfs2_set_inode_blocks(&ip->i_inode, be64_to_cpu(str->di_blocks));
 	atime.tv_sec = be64_to_cpu(str->di_atime);
