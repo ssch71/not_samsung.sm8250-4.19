@@ -69,6 +69,8 @@ void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 	if (state->sk)
 		nf_queue_sock_put(state->sk);
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+	if (entry->bridge_dev)
+		dev_put(entry->bridge_dev);
 	if (entry->skb->nf_bridge) {
 		struct net_device *physdev;
 
@@ -98,6 +100,8 @@ bool nf_queue_entry_get_refs(struct nf_queue_entry *entry)
 	if (state->out)
 		dev_hold(state->out);
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+	if (entry->bridge_dev)
+		dev_hold(entry->bridge_dev);
 	if (entry->skb->nf_bridge) {
 		struct net_device *physdev;
 
@@ -201,6 +205,16 @@ static int __nf_queue(struct sk_buff *skb, const struct nf_hook_state *state,
 		.hook_index = index,
 		.size	= sizeof(*entry) + route_key_size,
 	};
+
+#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+	/* Must hold a reference on the bridge device: dst_hold() protects
+	 * the dst itself, but the fake rtable is embedded in bridge-private
+	 * storage that netdevice teardown can free independently.
+	 */
+	if (state->pf == NFPROTO_BRIDGE && skb_dst(skb) &&
+	    (skb_dst(skb)->flags & DST_FAKE_RTABLE))
+		entry->bridge_dev = READ_ONCE(skb_dst(skb)->dev);
+#endif
 
 	if (!nf_queue_entry_get_refs(entry)) {
 		kfree(entry);

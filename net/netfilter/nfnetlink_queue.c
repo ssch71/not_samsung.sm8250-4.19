@@ -923,6 +923,8 @@ dev_cmp(struct nf_queue_entry *entry, unsigned long ifindex)
 		if (entry->state.out->ifindex == ifindex)
 			return 1;
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+	if (entry->bridge_dev && entry->bridge_dev->ifindex == ifindex)
+		return 1;
 	if (entry->skb->nf_bridge) {
 		int physinif, physoutif;
 
