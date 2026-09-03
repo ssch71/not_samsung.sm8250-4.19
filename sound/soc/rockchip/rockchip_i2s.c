@@ -191,7 +191,12 @@ static int rockchip_i2s_set_fmt(struct snd_soc_dai *cpu_dai,
 	unsigned int mask = 0, val = 0;
 	int ret = 0;
 
-	pm_runtime_get_sync(cpu_dai->dev);
+	ret = pm_runtime_get_sync(cpu_dai->dev);
+	if (ret < 0) {
+		pm_runtime_put_noidle(cpu_dai->dev);
+		return ret;
+	}
+	ret = 0;
 	mask = I2S_CKR_MSS_MASK;
 	switch (fmt & SND_SOC_DAIFMT_MASTER_MASK) {
 	case SND_SOC_DAIFMT_CBS_CFS:
