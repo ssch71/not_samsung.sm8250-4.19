@@ -3,7 +3,9 @@
 #define USBUSX2Y_H
 #include "../usbaudio.h"
 #include "../midi.h"
-#include "usbus428ctldefs.h" 
+#include "usbus428ctldefs.h"
+
+#define USX2Y_IN04_SIZE	sizeof(struct us428_ctls)
 
 #define NRURBS	        2	
 
@@ -29,7 +31,7 @@ struct usX2Ydev {
 	int			stride;
 	struct urb		*In04urb;
 	void			*In04Buf;
-	char			In04Last[24];
+	char			In04Last[USX2Y_IN04_SIZE];
 	unsigned		In04IntCalls;
 	struct snd_usX2Y_urbSeq	*US04;
 	wait_queue_head_t	In04WaitQueue;

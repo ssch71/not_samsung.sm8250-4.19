@@ -206,7 +206,7 @@ static void i_usX2Y_In04Int(struct urb *urb)
 			us428ctls->CtlSnapShotLast = -1;
 		} else {
 			int i;
-			for (i = 0; i < 21; i++) {
+			for (i = 0; i < USX2Y_IN04_SIZE; i++) {
 				if (usX2Y->In04Last[i] != ((char*)usX2Y->In04Buf)[i]) {
 					if (diff < 0)
 						diff = i;
@@ -293,14 +293,14 @@ int usX2Y_In04_init(struct usX2Ydev *usX2Y)
 	if (! (usX2Y->In04urb = usb_alloc_urb(0, GFP_KERNEL)))
 		return -ENOMEM;
 
-	if (! (usX2Y->In04Buf = kmalloc(21, GFP_KERNEL))) {
+	if (! (usX2Y->In04Buf = kmalloc(USX2Y_IN04_SIZE, GFP_KERNEL))) {
 		usb_free_urb(usX2Y->In04urb);
 		return -ENOMEM;
 	}
 	 
 	init_waitqueue_head(&usX2Y->In04WaitQueue);
 	usb_fill_int_urb(usX2Y->In04urb, usX2Y->dev, usb_rcvintpipe(usX2Y->dev, 0x4),
-			 usX2Y->In04Buf, 21,
+			 usX2Y->In04Buf, USX2Y_IN04_SIZE,
 			 i_usX2Y_In04Int, usX2Y,
 			 10);
 	if (usb_urb_ep_type_check(usX2Y->In04urb))
