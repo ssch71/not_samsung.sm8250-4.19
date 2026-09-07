@@ -446,8 +446,10 @@ static int route4_set_parms(struct net *net, struct tcf_proto *tp,
 		for (fp = rtnl_dereference(b->ht[h2]);
 		     fp;
 		     fp = rtnl_dereference(fp->next))
-			if (fp->handle == f->handle)
+			if (fp->handle == nhandle) {
+				NL_SET_ERR_MSG(extack, "Handle is already in use");
 				return -EEXIST;
+			}
 	}
 
 	if (tb[TCA_ROUTE4_TO])
