@@ -3172,12 +3172,27 @@ int security_get_classes(struct selinux_state *state,
 
 	rc = hashtab_map(policydb->p_classes.table, get_classes_callback,
 			*classes);
+	if (!rc) {
+		int i;
+
+		/*
+		 * The class symtab may be sparse; an unclaimed value leaves a
+		 * NULL that sel_make_classes() would hand to sel_make_dir().
+		 */
+		for (i = 0; i < *nclasses; i++) {
+			if (!(*classes)[i]) {
+				rc = -EINVAL;
+				break;
+			}
+		}
+	}
 	if (rc) {
 		int i;
 		for (i = 0; i < *nclasses; i++)
 			kfree((*classes)[i]);
 		kfree(*classes);
 	}
+
 
 out:
 	read_unlock(&state->ss->policy_rwlock);
