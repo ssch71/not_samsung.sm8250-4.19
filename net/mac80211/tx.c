@@ -2004,8 +2004,36 @@ void ieee80211_xmit(struct ieee80211_sub_if_data *sdata,
 	ieee80211_tx(sdata, sta, skb, false, txdata_flags);
 }
 
+static bool ieee80211_rate_bw_usable(u16 rate_flags,
+				     const struct cfg80211_chan_def *chandef)
+{
+	int width;
+
+	if (rate_flags & IEEE80211_TX_RC_160_MHZ_WIDTH)
+		width = 160;
+	else if (rate_flags & IEEE80211_TX_RC_80_MHZ_WIDTH)
+		width = 80;
+	else if (rate_flags & IEEE80211_TX_RC_40_MHZ_WIDTH)
+		width = 40;
+	else
+		return true;
+
+	switch (chandef->width) {
+	case NL80211_CHAN_WIDTH_160:
+	case NL80211_CHAN_WIDTH_80P80:
+		return width <= 160;
+	case NL80211_CHAN_WIDTH_80:
+		return width <= 80;
+	case NL80211_CHAN_WIDTH_40:
+		return width <= 40;
+	default:
+		return false;
+	}
+}
+
 static bool ieee80211_parse_tx_radiotap(struct ieee80211_local *local,
-					struct sk_buff *skb)
+					struct sk_buff *skb,
+					const struct cfg80211_chan_def *chandef)
 {
 	struct ieee80211_radiotap_iterator iterator;
 	struct ieee80211_radiotap_header *rthdr =
@@ -2149,6 +2177,9 @@ static bool ieee80211_parse_tx_radiotap(struct ieee80211_local *local,
 		return false;
 
 	if (rate_found) {
+		if (!ieee80211_rate_bw_usable(rate_flags, chandef))
+			return false;
+
 		info->control.flags |= IEEE80211_TX_CTRL_RATE_INJECT;
 
 		for (i = 0; i < IEEE80211_TX_MAX_RATES; i++) {
@@ -2323,7 +2354,7 @@ netdev_tx_t ieee80211_monitor_start_xmit(struct sk_buff *skb,
 	info->band = chandef->chan->band;
 
 	/* process and remove the injection radiotap header */
-	if (!ieee80211_parse_tx_radiotap(local, skb))
+	if (!ieee80211_parse_tx_radiotap(local, skb, chandef))
 		goto fail_rcu;
 
 	ieee80211_xmit(sdata, NULL, skb, 0);
