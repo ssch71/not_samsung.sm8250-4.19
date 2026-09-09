@@ -2226,6 +2226,13 @@ static inline int tcp_call_bpf_3arg(struct sock *sk, int op, u32 arg1, u32 arg2,
 
 #endif
 
+static inline void tcp_clear_sock_ops_cb_flags(struct sock *sk)
+{
+#ifdef CONFIG_BPF
+	tcp_sk(sk)->bpf_sock_ops_cb_flags = 0;
+#endif
+}
+
 static inline u32 tcp_timeout_init(struct sock *sk)
 {
 	int timeout;
