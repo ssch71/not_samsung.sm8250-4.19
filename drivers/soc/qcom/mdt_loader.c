@@ -208,6 +208,12 @@ static int __qcom_mdt_load(struct device *dev, const struct firmware *fw,
 		ptr = mem_region + offset;
 
 		if (phdr->p_filesz) {
+			/* the name has room for a two digit segment only */
+			if (i > 99) {
+				ret = -EINVAL;
+				break;
+			}
+
 			sprintf(fw_name + fw_name_len - 3, "b%02d", i);
 			ret = request_firmware_into_buf(&seg_fw, fw_name, dev,
 							ptr, phdr->p_filesz);
