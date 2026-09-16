@@ -2349,7 +2349,7 @@ static inline bool ieee80211_is_tdls_setup(struct sk_buff *skb)
 
 static int ieee80211_lookup_ra_sta(struct ieee80211_sub_if_data *sdata,
 				   struct sk_buff *skb,
-				   struct sta_info **sta_out)
+				   struct sta_info **sta_out, bool bss)
 {
 	struct sta_info *sta;
 
@@ -2370,7 +2370,10 @@ static int ieee80211_lookup_ra_sta(struct ieee80211_sub_if_data *sdata,
 			*sta_out = ERR_PTR(-ENOENT);
 			return 0;
 		}
-		sta = sta_info_get_bss(sdata, skb->data);
+		if (bss)
+			sta = sta_info_get_bss(sdata, skb->data);
+		else
+			sta = sta_info_get(sdata, skb->data);
 		break;
 	case NL80211_IFTYPE_WDS:
 		sta = sta_info_get(sdata, sdata->u.wds.remote_addr);
@@ -3661,7 +3664,8 @@ void __ieee80211_subif_start_xmit(struct sk_buff *skb,
 
 	rcu_read_lock();
 
-	if (ieee80211_lookup_ra_sta(sdata, skb, &sta))
+	if (ieee80211_lookup_ra_sta(sdata, skb, &sta,
+				    skb->protocol == sdata->control_port_protocol))
 		goto out_free;
 
 	if (!IS_ERR_OR_NULL(sta)) {
@@ -3881,7 +3885,7 @@ ieee80211_build_data_template(struct ieee80211_sub_if_data *sdata,
 
 	rcu_read_lock();
 
-	if (ieee80211_lookup_ra_sta(sdata, skb, &sta)) {
+	if (ieee80211_lookup_ra_sta(sdata, skb, &sta, false)) {
 		kfree_skb(skb);
 		skb = ERR_PTR(-EINVAL);
 		goto out;
