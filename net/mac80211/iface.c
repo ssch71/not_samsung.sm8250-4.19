@@ -1212,8 +1212,8 @@ static u16 ieee80211_monitor_select_queue(struct net_device *dev,
 	if (local->hw.queues < IEEE80211_NUM_ACS)
 		return 0;
 
-	if (skb->len < 4 ||
-	    skb->len < le16_to_cpu(rtap->it_len) + 2 /* frame control */)
+	if (skb_headlen(skb) < 4 ||
+	    skb_headlen(skb) < le16_to_cpu(rtap->it_len) + 2 /* frame control */)
 		return 0; /* doesn't matter, frame will be dropped */
 
 	hdr = (void *)((u8 *)skb->data + le16_to_cpu(rtap->it_len));
