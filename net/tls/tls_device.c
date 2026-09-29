@@ -804,6 +804,8 @@ int tls_set_device_offload(struct sock *sk, struct tls_context *ctx)
 	 * So mark the last skb in the write queue as end of record.
 	 */
 	skb = tcp_write_queue_tail(sk);
+	if (!skb)
+		skb = tcp_rtx_queue_tail(sk);
 	if (skb)
 		TCP_SKB_CB(skb)->eor = 1;
 
