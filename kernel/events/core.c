@@ -10793,6 +10793,10 @@ SYSCALL_DEFINE5(perf_event_open,
 	if (!attr.exclude_kernel) {
 		if (perf_paranoid_kernel() && !capable(CAP_SYS_ADMIN))
 			return -EACCES;
+	} else if ((attr.sample_type & PERF_SAMPLE_CALLCHAIN) &&
+		   !attr.exclude_callchain_kernel &&
+		   perf_paranoid_kernel() && !capable(CAP_SYS_ADMIN)) {
+		attr.exclude_callchain_kernel = 1;
 	}
 
 	if (attr.namespaces) {
