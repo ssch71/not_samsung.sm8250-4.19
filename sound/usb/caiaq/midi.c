@@ -91,7 +91,9 @@ static void snd_usb_caiaq_midi_send(struct snd_usb_caiaqdev *cdev,
 static void snd_usb_caiaq_midi_output_trigger(struct snd_rawmidi_substream *substream, int up)
 {
 	struct snd_usb_caiaqdev *cdev = substream->rmidi->private_data;
+	unsigned long flags;
 
+	spin_lock_irqsave(&cdev->midi_lock, flags);
 	if (up) {
 		cdev->midi_out_substream = substream;
 		if (!cdev->midi_out_active)
@@ -99,6 +101,7 @@ static void snd_usb_caiaq_midi_output_trigger(struct snd_rawmidi_substream *subs
 	} else {
 		cdev->midi_out_substream = NULL;
 	}
+	spin_unlock_irqrestore(&cdev->midi_lock, flags);
 }
 
 
@@ -163,13 +166,11 @@ int snd_usb_caiaq_midi_init(struct snd_usb_caiaqdev *device)
 void snd_usb_caiaq_midi_output_done(struct urb* urb)
 {
 	struct snd_usb_caiaqdev *cdev = urb->context;
+	unsigned long flags;
 
+	spin_lock_irqsave(&cdev->midi_lock, flags);
 	cdev->midi_out_active = 0;
-	if (urb->status != 0)
-		return;
-
-	if (!cdev->midi_out_substream)
-		return;
-
-	snd_usb_caiaq_midi_send(cdev, cdev->midi_out_substream);
+	if (urb->status == 0 && cdev->midi_out_substream)
+		snd_usb_caiaq_midi_send(cdev, cdev->midi_out_substream);
+	spin_unlock_irqrestore(&cdev->midi_lock, flags);
 }
