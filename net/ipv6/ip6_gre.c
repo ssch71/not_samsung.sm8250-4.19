@@ -1913,6 +1913,7 @@ static int ip6erspan_tap_init(struct net_device *dev)
 		dev->mtu -= 8;
 
 	dev->priv_flags |= IFF_LIVE_ADDR_CHANGE;
+	dev->features |= NETIF_F_LLTX;
 	ip6erspan_tnl_link_config(tunnel, 1);
 
 	dev_hold(dev);
