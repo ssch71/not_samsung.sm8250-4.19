@@ -584,10 +584,13 @@ int key_reject_and_link(struct key *key,
 	ret = -EBUSY;
 
 	if (keyring) {
-		if (keyring->restrict_link)
-			return -EPERM;
-
 		link_ret = __key_link_begin(keyring, &key->index_key, &edit);
+
+		/* keyring_restrict() installs it under the semaphore */
+		if (link_ret == 0 && keyring->restrict_link) {
+			__key_link_end(keyring, &key->index_key, edit);
+			return -EPERM;
+		}
 	}
 
 	mutex_lock(&key_construction_mutex);
