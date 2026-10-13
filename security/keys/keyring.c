@@ -13,6 +13,9 @@
 #include <linux/init.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
+#include <linux/once.h>
+#include <linux/random.h>
+#include <linux/siphash.h>
 #include <linux/security.h>
 #include <linux/seq_file.h>
 #include <linux/err.h>
@@ -155,46 +158,38 @@ static int keyring_instantiate(struct key *keyring,
 }
 
 /*
- * Multiply 64-bits by 32-bits to 96-bits and fold back to 64-bit.  Ideally we'd
- * fold the carry back too, but that requires inline asm.
+ * Give key types an address-independent identity.  Zero means that an ID has
+ * not yet been allocated.
  */
-static u64 mult_64x32_and_fold(u64 x, u32 y)
+static unsigned long key_type_index_id(struct key_type *type)
 {
-	u64 hi = (u64)(u32)(x >> 32) * y;
-	u64 lo = (u64)(u32)(x) * y;
-	return lo + ((u64)(u32)hi << 32) + (u32)(hi >> 32);
+	static atomic_long_t next_id;
+	long old, new;
+
+	old = atomic_long_read(&type->index_id);
+	if (likely(old))
+		return old;
+
+	new = atomic_long_inc_return(&next_id);
+	old = atomic_long_cmpxchg(&type->index_id, 0, new);
+	return old ?: new;
 }
 
 /*
- * Hash a key type and description.
+ * Hash a key type and description.  KEYCTL_READ exposes the tree's traversal
+ * order, so no part of the index may contain kernel addresses.
  */
 static unsigned long hash_key_type_and_desc(const struct keyring_index_key *index_key)
 {
 	const unsigned level_shift = ASSOC_ARRAY_LEVEL_STEP;
 	const unsigned long fan_mask = ASSOC_ARRAY_FAN_MASK;
-	const char *description = index_key->description;
-	unsigned long hash, type;
-	u32 piece;
+	static siphash_key_t hash_key __read_mostly;
+	unsigned long hash;
 	u64 acc;
-	int n, desc_len = index_key->desc_len;
 
-	type = (unsigned long)index_key->type;
-
-	acc = mult_64x32_and_fold(type, desc_len + 13);
-	acc = mult_64x32_and_fold(acc, 9207);
-	for (;;) {
-		n = desc_len;
-		if (n <= 0)
-			break;
-		if (n > 4)
-			n = 4;
-		piece = 0;
-		memcpy(&piece, description, n);
-		description += n;
-		desc_len -= n;
-		acc = mult_64x32_and_fold(acc, piece);
-		acc = mult_64x32_and_fold(acc, 9207);
-	}
+	get_random_once(&hash_key, sizeof(hash_key));
+	acc = siphash(index_key->description, index_key->desc_len, &hash_key);
+	acc = siphash_2u64(key_type_index_id(index_key->type), acc, &hash_key);
 
 	/* Fold the hash down to 32 bits if need be. */
 	hash = acc;
@@ -218,18 +213,19 @@ static unsigned long hash_key_type_and_desc(const struct keyring_index_key *inde
  * On 32-bit systems the index key is laid out as:
  *
  *	0	4	5	9...
- *	hash	desclen	typeptr	desc[]
+ *	hash	desclen	type ID	desc[]
  *
  * On 64-bit systems:
  *
  *	0	8	9	17...
- *	hash	desclen	typeptr	desc[]
+ *	hash	desclen	type ID	desc[]
  *
  * We return it one word-sized chunk at a time.
  */
 static unsigned long keyring_get_key_chunk(const void *data, int level)
 {
 	const struct keyring_index_key *index_key = data;
+	unsigned long type_id = key_type_index_id(index_key->type);
 	unsigned long chunk = 0;
 	long offset = 0;
 	int desc_len = index_key->desc_len, n = sizeof(chunk);
@@ -239,10 +235,10 @@ static unsigned long keyring_get_key_chunk(const void *data, int level)
 	case 0:
 		return hash_key_type_and_desc(index_key);
 	case 1:
-		return ((unsigned long)index_key->type << 8) | desc_len;
+		return (type_id << 8) | desc_len;
 	case 2:
 		if (desc_len == 0)
-			return (u8)((unsigned long)index_key->type >>
+			return (u8)(type_id >>
 				    (ASSOC_ARRAY_KEY_CHUNK_SIZE - 8));
 		n--;
 		offset = 1;
@@ -262,7 +258,7 @@ static unsigned long keyring_get_key_chunk(const void *data, int level)
 
 		if (level == 2) {
 			chunk <<= 8;
-			chunk |= (u8)((unsigned long)index_key->type >>
+			chunk |= (u8)(type_id >>
 				      (ASSOC_ARRAY_KEY_CHUNK_SIZE - 8));
 		}
 		return chunk;
@@ -316,8 +312,8 @@ static int keyring_diff_objects(const void *object, const void *data)
 
 	/* The next bit may not work on big endian */
 	level++;
-	seg_a = (unsigned long)a->type;
-	seg_b = (unsigned long)b->type;
+	seg_a = key_type_index_id(a->type);
+	seg_b = key_type_index_id(b->type);
 	if ((seg_a ^ seg_b) != 0)
 		goto differ;
 
