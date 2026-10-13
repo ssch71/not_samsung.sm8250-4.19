@@ -2210,6 +2210,9 @@ static int do_loopback(struct path *path, const char *old_name,
 	if (!check_mnt(old) && old_path.dentry->d_op != &ns_dentry_operations)
 		goto out2;
 
+	if (recurse && !old->mnt_ns)
+		goto out2;
+
 	if (!recurse && has_locked_children(old, old_path.dentry))
 		goto out2;
 
