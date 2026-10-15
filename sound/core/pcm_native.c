@@ -1941,9 +1941,6 @@ static int snd_pcm_drain(struct snd_pcm_substream *substream,
 	for (;;) {
 		long tout;
 		struct snd_pcm_runtime *to_check;
-		unsigned int drain_rate;
-		snd_pcm_uframes_t drain_period;
-		bool drain_no_period_wakeup;
 
 		if (signal_pending(current)) {
 			result = -ERESTARTSYS;
@@ -1963,32 +1960,34 @@ static int snd_pcm_drain(struct snd_pcm_substream *substream,
 		if (!to_check)
 			break; /* all drained */
 		/*
-		 * Cache the runtime fields needed after unlock.
-		 * A concurrent close() on the linked stream may free
-		 * its runtime via snd_pcm_detach_substream() once we
-		 * release the stream lock below.
+		 * Pin the runtime. A concurrent close() on the linked stream
+		 * waits in snd_pcm_release_substream() until we are done.
 		 */
-		drain_no_period_wakeup = to_check->no_period_wakeup;
-		drain_rate = to_check->rate;
-		drain_period = to_check->period_size;
-		init_waitqueue_entry(&wait, current);
-		add_wait_queue(&to_check->sleep, &wait);
-		snd_pcm_stream_unlock_irq(substream);
-		up_read(&snd_pcm_link_rwsem);
-		if (drain_no_period_wakeup)
+		atomic_inc(&to_check->drain_users);
+		init_wait_entry(&wait, 0);
+		prepare_to_wait(&to_check->sleep, &wait, TASK_INTERRUPTIBLE);
+		if (to_check->no_period_wakeup)
 			tout = MAX_SCHEDULE_TIMEOUT;
 		else {
 			tout = 10;
-			if (drain_rate) {
-				long t = drain_period * 2 / drain_rate;
+			if (to_check->rate) {
+				long t = to_check->period_size * 2 /
+					 to_check->rate;
 				tout = max(t, tout);
 			}
 			tout = msecs_to_jiffies(tout * 1000);
 		}
-		tout = schedule_timeout_interruptible(tout);
+		snd_pcm_stream_unlock_irq(substream);
+		up_read(&snd_pcm_link_rwsem);
+		tout = schedule_timeout(tout);
+		finish_wait(&to_check->sleep, &wait);
+		/* the waiter frees the runtime only after it gets this lock */
+		spin_lock_irq(&to_check->drain_wait.lock);
+		if (atomic_dec_and_test(&to_check->drain_users))
+			wake_up_locked(&to_check->drain_wait);
+		spin_unlock_irq(&to_check->drain_wait.lock);
 		down_read(&snd_pcm_link_rwsem);
 		snd_pcm_stream_lock_irq(substream);
-		remove_wait_queue(&to_check->sleep, &wait);
 		if (card->shutdown) {
 			result = -ENODEV;
 			break;
@@ -2501,6 +2500,12 @@ void snd_pcm_release_substream(struct snd_pcm_substream *substream)
 		snd_pcm_unlink(substream);
 
 	snd_pcm_drop(substream);
+	/* wait for the drain ioctls of formerly linked streams */
+	spin_lock_irq(&substream->runtime->drain_wait.lock);
+	wait_event_lock_irq(substream->runtime->drain_wait,
+			    !atomic_read(&substream->runtime->drain_users),
+			    substream->runtime->drain_wait.lock);
+	spin_unlock_irq(&substream->runtime->drain_wait.lock);
 	if (substream->hw_opened) {
 		if (substream->ops->hw_free &&
 		    substream->runtime->status->state != SNDRV_PCM_STATE_OPEN)
