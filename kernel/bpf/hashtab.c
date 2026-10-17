@@ -741,7 +741,7 @@ static struct htab_elem *alloc_htab_elem(struct bpf_htab *htab, void *key,
 {
 	u32 size = htab_size_value(htab, percpu);
 	bool prealloc = htab_is_prealloc(htab);
-	struct htab_elem *l_new, **pl_new;
+	struct htab_elem *l_new;
 	void __percpu *pptr;
 
 	if (prealloc) {
@@ -749,10 +749,10 @@ static struct htab_elem *alloc_htab_elem(struct bpf_htab *htab, void *key,
 			/* if we're updating the existing element,
 			 * use per-cpu extra elems to avoid freelist_pop/push
 			 */
-			pl_new = this_cpu_ptr(htab->extra_elems);
-			l_new = *pl_new;
+			l_new = this_cpu_xchg(*htab->extra_elems, NULL);
+			if (!l_new)
+				return ERR_PTR(-EBUSY);
 			htab_put_fd_value(htab, old_elem);
-			*pl_new = old_elem;
 		} else {
 			struct pcpu_freelist_node *l;
 
@@ -874,6 +874,11 @@ static int htab_map_update_elem(struct bpf_map *map, void *key, void *value,
 		hlist_nulls_del_rcu(&l_old->hash_node);
 		if (!htab_is_prealloc(htab))
 			free_htab_elem(htab, l_old);
+		else
+			/* l_old replaces the extra element that
+			 * alloc_htab_elem() took, it is unlinked now.
+			 */
+			this_cpu_write(*htab->extra_elems, l_old);
 	}
 	ret = 0;
 err:
