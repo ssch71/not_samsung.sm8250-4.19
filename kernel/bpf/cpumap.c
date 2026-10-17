@@ -225,8 +225,10 @@ static void __cpu_map_ring_cleanup(struct ptr_ring *ring)
 	struct xdp_frame *xdpf;
 
 	while ((xdpf = ptr_ring_consume(ring)))
-		if (WARN_ON_ONCE(xdpf))
+		if (WARN_ON_ONCE(xdpf)) {
+			dev_put(xdpf->dev_rx);
 			xdp_return_frame(xdpf);
+		}
 }
 
 static void put_cpu_map_entry(struct bpf_cpu_map_entry *rcpu)
@@ -277,17 +279,20 @@ static int cpu_map_kthread_run(void *data)
 		 * consume side valid as no-resize allowed of queue.
 		 */
 		while ((xdpf = __ptr_ring_consume(rcpu->queue))) {
+			struct net_device *dev = xdpf->dev_rx;
 			struct sk_buff *skb;
 			int ret;
 
 			skb = cpu_map_build_skb(rcpu, xdpf);
 			if (!skb) {
 				xdp_return_frame(xdpf);
+				dev_put(dev);
 				continue;
 			}
 
 			/* Inject into network stack */
 			ret = netif_receive_skb_core(skb);
+			dev_put(dev);
 			if (ret == NET_RX_DROP)
 				drops++;
 
@@ -583,15 +588,17 @@ static int bq_flush_to_queue(struct bpf_cpu_map_entry *rcpu,
 
 	for (i = 0; i < bq->count; i++) {
 		struct xdp_frame *xdpf = bq->q[i];
-		int err;
 
-		err = __ptr_ring_produce(q, xdpf);
-		if (err) {
+		if (__ptr_ring_full(q)) {
 			drops++;
 			if (likely(in_napi_ctx))
 				xdp_return_frame_rx_napi(xdpf);
 			else
 				xdp_return_frame(xdpf);
+		} else {
+			/* The device cannot go before the flush, from now on it can */
+			dev_hold(xdpf->dev_rx);
+			__ptr_ring_produce(q, xdpf);
 		}
 		processed++;
 	}
