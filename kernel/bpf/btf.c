@@ -2006,6 +2006,71 @@ static bool btf_resolve_valid(struct btf_verifier_env *env,
 	return false;
 }
 
+/* nested structs and arrays, they are shown by recursion */
+#define BTF_SHOW_MAX_DEPTH	32
+
+static u32 btf_shown_depth(const struct btf *btf, const u8 *depth, u32 type_id)
+{
+	const struct btf_type *t = btf_type_by_id(btf, type_id);
+
+	if (t && btf_type_is_modifier(t))
+		type_id = btf->resolved_ids[type_id];
+
+	return depth[type_id];
+}
+
+/*
+ * Resolving bounds the depth of one walk, not how deep resolved types may nest.
+ * There are no loops any more, so this ends with the nesting of every type.
+ */
+static int btf_check_depth(struct btf_verifier_env *env)
+{
+	const struct btf_member *member;
+	const struct btf_type *t;
+	struct btf *btf = env->btf;
+	u32 type_id, d, i;
+	bool changed;
+	int err = 0;
+	u8 *depth;
+
+	depth = kvcalloc(btf->nr_types + 1, sizeof(*depth),
+			 GFP_KERNEL | __GFP_NOWARN);
+	if (!depth)
+		return -ENOMEM;
+
+	do {
+		changed = false;
+		for (type_id = 1; type_id <= btf->nr_types; type_id++) {
+			t = btf_type_by_id(btf, type_id);
+			d = 0;
+			if (btf_type_is_struct(t)) {
+				for_each_member(i, t, member)
+					d = max(d, btf_shown_depth(btf, depth,
+								   member->type));
+			} else if (btf_type_is_array(t)) {
+				d = btf_shown_depth(btf, depth,
+						    btf_type_array(t)->type);
+			} else {
+				continue;
+			}
+			d++;
+			if (d <= depth[type_id])
+				continue;
+			if (d > BTF_SHOW_MAX_DEPTH) {
+				btf_verifier_log_type(env, t, "Nested too deep");
+				err = -E2BIG;
+				goto out;
+			}
+			depth[type_id] = d;
+			changed = true;
+		}
+		cond_resched();
+	} while (changed);
+out:
+	kvfree(depth);
+	return err;
+}
+
 static int btf_check_all_types(struct btf_verifier_env *env)
 {
 	struct btf *btf = env->btf;
@@ -2035,7 +2100,7 @@ static int btf_check_all_types(struct btf_verifier_env *env)
 		}
 	}
 
-	return 0;
+	return btf_check_depth(env);
 }
 
 static int btf_parse_type_sec(struct btf_verifier_env *env)
