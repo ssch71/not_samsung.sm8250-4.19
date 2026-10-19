@@ -547,6 +547,13 @@ static unsigned long move_vma(struct vm_area_struct *vma,
 		old_len = new_len;
 		old_addr = new_addr;
 		new_addr = err;
+
+		/*
+		 * Unmapping the new vma does not uncharge the expansion, as
+		 * VM_ACCOUNT is concealed below unless MREMAP_DONTUNMAP is set.
+		 */
+		if (vm_flags & VM_ACCOUNT && !(flags & MREMAP_DONTUNMAP))
+			vm_unacct_memory(to_account >> PAGE_SHIFT);
 	} else {
 		mremap_userfaultfd_prep(new_vma, uf);
 		arch_remap(mm, old_addr, old_addr + old_len,
