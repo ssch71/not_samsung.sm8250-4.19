@@ -527,7 +527,7 @@ struct skb_shared_info {
  * Holding a reference to the payload part means that the user does not
  * care about modifications to the header part of skb->data.
  */
-#define SKB_DATAREF_SHIFT 16
+#define SKB_DATAREF_SHIFT 30
 #define SKB_DATAREF_MASK ((1 << SKB_DATAREF_SHIFT) - 1)
 
 
