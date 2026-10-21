@@ -2848,7 +2848,23 @@ static void read_enc_key_size_complete(struct hci_dev *hdev, u8 status,
 	BT_DBG("%s status 0x%02x", hdev->name, status);
 
 	if (!skb || skb->len < sizeof(*rp)) {
+		struct hci_cp_read_enc_key_size *cp;
+
 		bt_dev_err(hdev, "invalid read key size response");
+
+		/* Don't hold back the data of this connection forever */
+		cp = hci_sent_cmd_data(hdev, HCI_OP_READ_ENC_KEY_SIZE);
+		if (!cp)
+			return;
+
+		hci_dev_lock(hdev);
+		conn = hci_conn_hash_lookup_handle(hdev,
+						   __le16_to_cpu(cp->handle));
+		if (conn) {
+			clear_bit(HCI_CONN_ENC_KEY_SIZE_PEND, &conn->flags);
+			hci_encrypt_cfm(conn, HCI_ERROR_UNSPECIFIED);
+		}
+		hci_dev_unlock(hdev);
 		return;
 	}
 
@@ -2860,6 +2876,8 @@ static void read_enc_key_size_complete(struct hci_dev *hdev, u8 status,
 	conn = hci_conn_hash_lookup_handle(hdev, handle);
 	if (!conn)
 		goto unlock;
+
+	clear_bit(HCI_CONN_ENC_KEY_SIZE_PEND, &conn->flags);
 
 	/* If we fail to read the encryption key size, assume maximum
 	 * (which is the same we do also when this HCI command isn't
@@ -2958,8 +2976,12 @@ static void hci_encrypt_change_evt(struct hci_dev *hdev, struct sk_buff *skb)
 		cp.handle = cpu_to_le16(conn->handle);
 		hci_req_add(&req, HCI_OP_READ_ENC_KEY_SIZE, sizeof(cp), &cp);
 
+		/* L2CAP holds incoming data back until the key size is known */
+		set_bit(HCI_CONN_ENC_KEY_SIZE_PEND, &conn->flags);
+
 		if (hci_req_run_skb(&req, read_enc_key_size_complete)) {
 			bt_dev_err(hdev, "sending read key size failed");
+			clear_bit(HCI_CONN_ENC_KEY_SIZE_PEND, &conn->flags);
 			conn->enc_key_size = HCI_LINK_KEY_SIZE;
 			goto notify;
 		}
