@@ -515,6 +515,9 @@ setxattr(struct dentry *d, const char __user *name, const void __user *value,
 				goto out;
 			size = error;
 		}
+	} else if (strcmp(kname, XATTR_NAME_CAPS) == 0) {
+		/* an empty value must not get around cap_convert_nscap() */
+		return -EINVAL;
 	}
 
 	error = vfs_setxattr(d, kname, kvalue, size, flags);
