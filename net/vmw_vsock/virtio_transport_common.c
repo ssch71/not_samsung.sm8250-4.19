@@ -1036,6 +1036,18 @@ void virtio_transport_recv_pkt(struct virtio_transport *t,
 
 	lock_sock(sk);
 
+	/* Listener sockets accept packets from any source, every other
+	 * socket must only accept packets coming from its stored peer.
+	 */
+	if (sk->sk_state != TCP_LISTEN &&
+	    (src.svm_cid != vsk->remote_addr.svm_cid ||
+	     src.svm_port != vsk->remote_addr.svm_port)) {
+		(void)virtio_transport_reset_no_sock(t, pkt);
+		release_sock(sk);
+		sock_put(sk);
+		goto free_pkt;
+	}
+
 	space_available = virtio_transport_space_update(sk, pkt);
 
 	/* Update CID in case it has changed after a transport reset event */
