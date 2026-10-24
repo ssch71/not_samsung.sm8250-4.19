@@ -194,6 +194,8 @@ int ocfs2_filecheck_create_sysfs(struct ocfs2_super *osb)
 					NULL, "filecheck");
 	if (ret) {
 		kobject_put(&entry->fs_kobj);
+		/* Keep ocfs2_super alive until the kobject is released. */
+		wait_for_completion(&entry->fs_kobj_unregister);
 		kfree(fcheck);
 		return ret;
 	}
