@@ -475,7 +475,7 @@ int regcache_drop_region(struct regmap *map, unsigned int min,
 {
 	int ret = 0;
 
-	if (!map->cache_ops || !map->cache_ops->drop)
+	if (!map->cache_ops || !map->cache_ops->drop || min > max)
 		return -EINVAL;
 
 	map->lock(map->lock_arg);
