@@ -306,20 +306,31 @@ int kbd_rate(struct kbd_repeat *rpt)
 
 /*
  * Helper Functions.
+ *
+ * A flip buffer allows one producer at a time, and respond_string() in vt.c
+ * feeds the same one under the console lock. So take the lock of the port.
  */
 static void put_queue(struct vc_data *vc, int ch)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&vc->port.lock, flags);
 	tty_insert_flip_char(&vc->port, ch, 0);
 	tty_flip_buffer_push(&vc->port);
+	spin_unlock_irqrestore(&vc->port.lock, flags);
 }
 
 static void puts_queue(struct vc_data *vc, char *cp)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&vc->port.lock, flags);
 	while (*cp) {
 		tty_insert_flip_char(&vc->port, *cp, 0);
 		cp++;
 	}
 	tty_flip_buffer_push(&vc->port);
+	spin_unlock_irqrestore(&vc->port.lock, flags);
 }
 
 static void applkey(struct vc_data *vc, int key, char mode)
@@ -563,8 +574,12 @@ static void fn_inc_console(struct vc_data *vc)
 
 static void fn_send_intr(struct vc_data *vc)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&vc->port.lock, flags);
 	tty_insert_flip_char(&vc->port, 0, TTY_BREAK);
 	tty_flip_buffer_push(&vc->port);
+	spin_unlock_irqrestore(&vc->port.lock, flags);
 }
 
 static void fn_scroll_forw(struct vc_data *vc)

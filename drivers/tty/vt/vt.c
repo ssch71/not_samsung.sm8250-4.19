@@ -1834,11 +1834,16 @@ static void csi_m(struct vc_data *vc)
 
 static void respond_string(const char *p, struct tty_port *port)
 {
+	unsigned long flags;
+
+	/* The keyboard handler feeds the same flip buffer. */
+	spin_lock_irqsave(&port->lock, flags);
 	while (*p) {
 		tty_insert_flip_char(port, *p, 0);
 		p++;
 	}
 	tty_flip_buffer_push(port);
+	spin_unlock_irqrestore(&port->lock, flags);
 }
 
 static void cursor_report(struct vc_data *vc, struct tty_struct *tty)
