@@ -843,8 +843,11 @@ static void blk_mq_check_expired(struct blk_mq_hw_ctx *hctx,
 	 * expired; if it is not expired, then the request was completed and
 	 * reallocated as a new request.
 	 */
-	if (blk_mq_req_expired(rq, next))
+	if (blk_mq_req_expired(rq, next)) {
 		blk_mq_rq_timed_out(rq, reserved);
+		/* If its timer has been started again, count the new deadline */
+		blk_mq_req_expired(rq, next);
+	}
 
 	if (is_flush_rq(rq, hctx))
 		rq->end_io(rq, 0);
