@@ -5736,7 +5736,7 @@ int ext4_setattr(struct dentry *dentry, struct iattr *attr)
 		    attr->ia_size > EXT4_I(inode)->i_inline_size) {
 			error = ext4_convert_inline_data(inode);
 			if (error)
-				goto err_out;
+				return error;
 		}
 
 		if (ext4_should_order_data(inode) &&
