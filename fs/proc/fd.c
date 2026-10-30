@@ -292,24 +292,26 @@ static struct dentry *proc_lookupfd(struct inode *dir, struct dentry *dentry,
 
 /*
  * /proc/pid/fd needs a special permission handler so that a process can still
- * access /proc/self/fd after it has executed a setuid().
+ * access /proc/self/fd after it has executed a setuid(). A lookup that starts
+ * at a descriptor for the directory skips pid_revalidate(), so refresh the
+ * owner here.
  */
 int proc_fd_permission(struct inode *inode, int mask)
 {
 	struct task_struct *p;
-	int rv;
-
-	rv = generic_permission(inode, mask);
-	if (rv == 0)
-		return rv;
 
 	rcu_read_lock();
 	p = pid_task(proc_pid(inode), PIDTYPE_PID);
-	if (p && same_thread_group(p, current))
-		rv = 0;
+	if (p) {
+		if (same_thread_group(p, current)) {
+			rcu_read_unlock();
+			return 0;
+		}
+		pid_update_inode(p, inode);
+	}
 	rcu_read_unlock();
 
-	return rv;
+	return generic_permission(inode, mask);
 }
 
 const struct inode_operations proc_fd_inode_operations = {
