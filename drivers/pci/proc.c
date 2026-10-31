@@ -44,7 +44,7 @@ static ssize_t proc_bus_pci_read(struct file *file, char __user *buf,
 	else
 		size = 64;
 
-	if (pos >= size)
+	if (*ppos >= size)
 		return 0;
 	if (nbytes >= size)
 		nbytes = size;
@@ -117,7 +117,7 @@ static ssize_t proc_bus_pci_write(struct file *file, const char __user *buf,
 	int size = dev->cfg_size;
 	int cnt;
 
-	if (pos >= size)
+	if (*ppos >= size)
 		return 0;
 	if (nbytes >= size)
 		nbytes = size;
