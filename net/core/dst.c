@@ -169,7 +169,7 @@ void dst_dev_put(struct dst_entry *dst)
 		dst->ops->ifdown(dst, dev, true);
 	dst->input = dst_discard;
 	dst->output = dst_discard_out;
-	dst->dev = dev_net(dst->dev)->loopback_dev;
+	WRITE_ONCE(dst->dev, dev_net(dev)->loopback_dev);
 	dev_hold(dst->dev);
 	dev_put(dev);
 }
