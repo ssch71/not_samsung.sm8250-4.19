@@ -1970,6 +1970,14 @@ struct dst_entry *__sk_dst_check(struct sock *sk, u32 cookie);
 
 struct dst_entry *sk_dst_check(struct sock *sk, u32 cookie);
 
+/* This helper checks if a socket is a full socket,
+ * ie _not_ a timewait or request socket.
+ */
+static inline bool sk_fullsock(const struct sock *sk)
+{
+	return (1 << sk->sk_state) & ~(TCPF_TIME_WAIT | TCPF_NEW_SYN_RECV);
+}
+
 static inline void sk_dst_confirm(struct sock *sk)
 {
 	if (!sk->sk_dst_pending_confirm)
@@ -1985,7 +1993,7 @@ static inline void sock_confirm_neigh(struct sk_buff *skb, struct neighbour *n)
 		/* avoid dirtying neighbour */
 		if (n->confirmed != now)
 			n->confirmed = now;
-		if (sk && sk->sk_dst_pending_confirm)
+		if (sk && sk_fullsock(sk) && sk->sk_dst_pending_confirm)
 			sk->sk_dst_pending_confirm = 0;
 	}
 }
@@ -2533,14 +2541,6 @@ static inline struct sock *skb_steal_sock(struct sk_buff *skb)
 		return sk;
 	}
 	return NULL;
-}
-
-/* This helper checks if a socket is a full socket,
- * ie _not_ a timewait or request socket.
- */
-static inline bool sk_fullsock(const struct sock *sk)
-{
-	return (1 << sk->sk_state) & ~(TCPF_TIME_WAIT | TCPF_NEW_SYN_RECV);
 }
 
 /* Checks if this SKB belongs to an HW offloaded socket
