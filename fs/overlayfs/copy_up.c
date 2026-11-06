@@ -455,7 +455,10 @@ static int ovl_install_temp(struct ovl_copy_up_ctx *c, struct dentry *temp,
 	if (IS_ERR(upper))
 		return PTR_ERR(upper);
 
-	if (c->tmpfile)
+	/* The name may have been taken since lookup, never replace it */
+	if (d_is_positive(upper))
+		err = -EEXIST;
+	else if (c->tmpfile)
 		err = ovl_do_link(temp, udir, upper);
 	else
 		err = ovl_do_rename(d_inode(c->workdir), temp, udir, upper, 0);
