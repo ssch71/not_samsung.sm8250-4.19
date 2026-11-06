@@ -61,6 +61,12 @@ static inline int hlist_nulls_unhashed(const struct hlist_nulls_node *h)
 	return !h->pprev;
 }
 
+/* As above, for objects that a writer may be unhashing right now */
+static inline int hlist_nulls_unhashed_lockless(const struct hlist_nulls_node *h)
+{
+	return !READ_ONCE(h->pprev);
+}
+
 static inline int hlist_nulls_empty(const struct hlist_nulls_head *h)
 {
 	return is_a_nulls(READ_ONCE(h->first));
