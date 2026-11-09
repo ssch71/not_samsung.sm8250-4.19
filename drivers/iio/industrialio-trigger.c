@@ -402,7 +402,7 @@ static ssize_t iio_trigger_write_current(struct device *dev,
 					 size_t len)
 {
 	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
-	struct iio_trigger *oldtrig = indio_dev->trig;
+	struct iio_trigger *oldtrig;
 	struct iio_trigger *trig;
 	int ret;
 
@@ -415,7 +415,9 @@ static ssize_t iio_trigger_write_current(struct device *dev,
 		mutex_unlock(&indio_dev->mlock);
 		return -EPERM;
 	}
-	mutex_unlock(&indio_dev->mlock);
+
+	/* keep the lock, a concurrent write may drop the old trigger */
+	oldtrig = indio_dev->trig;
 
 	trig = iio_trigger_acquire_by_name(buf);
 	if (oldtrig == trig) {
@@ -449,11 +451,14 @@ static ssize_t iio_trigger_write_current(struct device *dev,
 						     indio_dev->pollfunc_event);
 	}
 
+	mutex_unlock(&indio_dev->mlock);
+
 	return len;
 
 out_trigger_put:
 	if (trig)
 		iio_trigger_put(trig);
+	mutex_unlock(&indio_dev->mlock);
 	return ret;
 }
 
