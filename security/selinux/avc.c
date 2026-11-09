@@ -985,6 +985,14 @@ int avc_ss_reset(struct selinux_avc *avc, u32 seqno)
 	struct avc_callback_node *c;
 	int rc = 0, tmprc;
 
+	/*
+	 * Refuse decisions of the old policy from now on.  avc_insert() tests
+	 * the sequence number and inserts under one RCU read lock, so after
+	 * the grace period no such decision can be added behind the flush.
+	 */
+	avc_latest_notif_update(avc, seqno, 0);
+	synchronize_rcu();
+
 	avc_flush(avc);
 
 	for (c = avc_callbacks; c; c = c->next) {
@@ -997,7 +1005,6 @@ int avc_ss_reset(struct selinux_avc *avc, u32 seqno)
 		}
 	}
 
-	avc_latest_notif_update(avc, seqno, 0);
 	return rc;
 }
 
