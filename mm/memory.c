@@ -4682,6 +4682,9 @@ int generic_access_phys(struct vm_area_struct *vma, unsigned long addr,
 	struct page *page;
 	int offset = addr & (PAGE_SIZE-1);
 
+	/* follow_phys() is only about the one page */
+	len = min_t(int, len, PAGE_SIZE - offset);
+
 	if (follow_phys(vma, addr, write, &prot, &phys_addr))
 		return -EINVAL;
 
