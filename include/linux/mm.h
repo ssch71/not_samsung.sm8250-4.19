@@ -926,6 +926,8 @@ static inline bool is_device_public_page(const struct page *page)
 #define page_ref_zero_or_close_to_overflow(page) \
 	((unsigned int) page_ref_count(page) + 127u <= 127u)
 
+#define PAGE_REF_COUNT_FLUSH_LIMIT	(INT_MAX - (1U << 27))
+
 static inline void get_page(struct page *page)
 {
 	page = compound_head(page);

@@ -309,11 +309,13 @@ bool __tlb_remove_page_size(struct mmu_gather *tlb, struct page *page, int page_
 	VM_WARN_ON(tlb->page_size != page_size);
 
 	batch = tlb->active;
-	/*
-	 * Add the page and check if we are full. If so
-	 * force a flush.
-	 */
+	/* Add the page before deciding whether we need to flush. */
 	batch->pages[batch->nr++] = page;
+	/* Flush pending references well before the refcount can overflow. */
+	if (unlikely((unsigned int)page_count(page) >=
+		     PAGE_REF_COUNT_FLUSH_LIMIT))
+		return true;
+
 	if (batch->nr == batch->max) {
 		if (!tlb_next_batch(tlb))
 			return true;
