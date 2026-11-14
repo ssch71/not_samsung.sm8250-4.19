@@ -2637,6 +2637,15 @@ static vm_fault_t wp_page_copy(struct vm_fault *vmf)
 		if (!new_page)
 			goto oom;
 
+		/*
+		 * __copy_from_user_inatomic() only works as expected for local
+		 * faults.  Reject remote faults on a PFN mapping.
+		 */
+		if (unlikely(!old_page && mm != current->mm)) {
+			put_page(new_page);
+			return VM_FAULT_SIGBUS;
+		}
+
 		if (!cow_user_page(new_page, old_page, vmf)) {
 			/*
 			 * COW failed, if the fault was solved by other,
