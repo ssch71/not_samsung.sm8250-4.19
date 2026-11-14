@@ -266,12 +266,9 @@ void __delete_from_page_cache(struct page *page, void *shadow)
 	page_cache_tree_delete(mapping, page, shadow);
 }
 
-static void page_cache_free_page(struct address_space *mapping,
-				struct page *page)
+static void page_cache_free_page(void (*freepage)(struct page *),
+				 struct page *page)
 {
-	void (*freepage)(struct page *);
-
-	freepage = mapping->a_ops->freepage;
 	if (freepage)
 		freepage(page);
 
@@ -294,14 +291,17 @@ static void page_cache_free_page(struct address_space *mapping,
 void delete_from_page_cache(struct page *page)
 {
 	struct address_space *mapping = page_mapping(page);
+	void (*freepage)(struct page *);
 	unsigned long flags;
 
 	BUG_ON(!PageLocked(page));
 	xa_lock_irqsave(&mapping->i_pages, flags);
 	__delete_from_page_cache(page, NULL);
+	/* the mapping can go away once i_pages is unlocked */
+	freepage = mapping->a_ops->freepage;
 	xa_unlock_irqrestore(&mapping->i_pages, flags);
 
-	page_cache_free_page(mapping, page);
+	page_cache_free_page(freepage, page);
 }
 EXPORT_SYMBOL(delete_from_page_cache);
 
@@ -369,6 +369,7 @@ page_cache_tree_delete_batch(struct address_space *mapping,
 void delete_from_page_cache_batch(struct address_space *mapping,
 				  struct pagevec *pvec)
 {
+	void (*freepage)(struct page *);
 	int i;
 	unsigned long flags;
 
@@ -382,10 +383,11 @@ void delete_from_page_cache_batch(struct address_space *mapping,
 		unaccount_page_cache_page(mapping, pvec->pages[i]);
 	}
 	page_cache_tree_delete_batch(mapping, pvec);
+	freepage = mapping->a_ops->freepage;
 	xa_unlock_irqrestore(&mapping->i_pages, flags);
 
 	for (i = 0; i < pagevec_count(pvec); i++)
-		page_cache_free_page(mapping, pvec->pages[i]);
+		page_cache_free_page(freepage, pvec->pages[i]);
 }
 
 int filemap_check_errors(struct address_space *mapping)
