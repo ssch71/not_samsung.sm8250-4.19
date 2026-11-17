@@ -202,6 +202,14 @@ static int l2tp_nl_cmd_tunnel_create(struct sk_buff *skb, struct genl_info *info
 #if IS_ENABLED(CONFIG_IPV6)
 		if (info->attrs[L2TP_ATTR_IP6_SADDR] &&
 		    info->attrs[L2TP_ATTR_IP6_DADDR]) {
+			/* the policy only sets an upper bound */
+			if (nla_len(info->attrs[L2TP_ATTR_IP6_SADDR]) !=
+			    sizeof(struct in6_addr) ||
+			    nla_len(info->attrs[L2TP_ATTR_IP6_DADDR]) !=
+			    sizeof(struct in6_addr)) {
+				ret = -EINVAL;
+				goto out;
+			}
 			cfg.local_ip6 = nla_data(
 				info->attrs[L2TP_ATTR_IP6_SADDR]);
 			cfg.peer_ip6 = nla_data(
