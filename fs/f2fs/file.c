@@ -2391,6 +2391,11 @@ static int f2fs_ioc_start_atomic_write(struct file *filp, bool truncate)
 
 	inode_lock(inode);
 
+	if (truncate && (IS_IMMUTABLE(inode) || IS_APPEND(inode))) {
+		ret = -EPERM;
+		goto out;
+	}
+
 	if (!f2fs_disable_compressed_file(inode)) {
 		ret = -EINVAL;
 		goto out;
