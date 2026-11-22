@@ -4732,6 +4732,7 @@ int __access_remote_vm(struct task_struct *tsk, struct mm_struct *mm,
 	struct vm_area_struct *vma;
 	void *old_buf = buf;
 	int write = gup_flags & FOLL_WRITE;
+	const bool __maybe_unused force = gup_flags & FOLL_FORCE;
 
 	if (down_read_killable(&mm->mmap_sem))
 		return 0;
@@ -4755,9 +4756,32 @@ int __access_remote_vm(struct task_struct *tsk, struct mm_struct *mm,
 			vma = find_vma(mm, addr);
 			if (!vma || vma->vm_start > addr)
 				break;
-			if (vma->vm_ops && vma->vm_ops->access)
+
+			/*
+			 * In contrast to GUP, we historically allowed
+			 * FOLL_FORCE write access to non-CoW mappings and
+			 * read access to write-only mappings. However, we
+			 * must always reject writes to CoW mappings as we
+			 * cannot CoW here.
+			 */
+			if (write) {
+				if (!(vma->vm_flags & VM_MAYWRITE))
+					break;
+				if (!(vma->vm_flags & VM_WRITE) && !force)
+					break;
+				if (is_cow_mapping(vma->vm_flags))
+					break;
+			} else if (!(vma->vm_flags & (VM_READ | VM_WRITE))) {
+				if (!force || !(vma->vm_flags & VM_MAYREAD))
+					break;
+			}
+
+			if (vma->vm_ops && vma->vm_ops->access) {
+				bytes = min_t(unsigned long, len,
+					      vma->vm_end - addr);
 				ret = vma->vm_ops->access(vma, addr, buf,
-							  len, write);
+							  bytes, write);
+			}
 			if (ret <= 0)
 				break;
 			bytes = ret;
