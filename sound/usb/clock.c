@@ -268,15 +268,25 @@ static bool uac_clock_source_is_valid(struct snd_usb_audio *chip,
 		return uac_clock_source_is_valid_quirk(chip, fmt, source_id);
 }
 
+#define MAX_CLOCK_DEPTH	16
+
 static int __uac_clock_find_source(struct snd_usb_audio *chip,
 				   struct audioformat *fmt, int entity_id,
-				   unsigned long *visited, bool validate)
+				   unsigned long *visited, bool validate,
+				   int depth)
 {
 	struct uac_clock_source_descriptor *source;
 	struct uac_clock_selector_descriptor *selector;
 	struct uac_clock_multiplier_descriptor *multiplier;
 
 	entity_id &= 0xff;
+
+	if (depth >= MAX_CLOCK_DEPTH) {
+		usb_audio_warn(chip,
+			 "%s(): clock topology is too deep, id %d.\n",
+			 __func__, entity_id);
+		return -EINVAL;
+	}
 
 	if (test_and_set_bit(entity_id, visited)) {
 		usb_audio_warn(chip,
@@ -322,7 +332,7 @@ static int __uac_clock_find_source(struct snd_usb_audio *chip,
 		cur = ret;
 		ret = __uac_clock_find_source(chip, fmt,
 					      selector->baCSourceID[ret - 1],
-					      visited, validate);
+					      visited, validate, depth + 1);
 		if (ret > 0) {
 			/*
 			 * For Samsung USBC Headset (AKG), setting clock selector again
@@ -345,7 +355,7 @@ static int __uac_clock_find_source(struct snd_usb_audio *chip,
 
 			ret = __uac_clock_find_source(chip, fmt,
 						      selector->baCSourceID[i - 1],
-						      visited, true);
+						      visited, true, depth + 1);
 			if (ret < 0)
 				continue;
 
@@ -367,20 +377,28 @@ static int __uac_clock_find_source(struct snd_usb_audio *chip,
 	if (multiplier)
 		return __uac_clock_find_source(chip, fmt,
 					       multiplier->bCSourceID,
-					       visited, validate);
+					       visited, validate, depth + 1);
 
 	return -EINVAL;
 }
 
 static int __uac3_clock_find_source(struct snd_usb_audio *chip,
 				    struct audioformat *fmt, int entity_id,
-				    unsigned long *visited, bool validate)
+				    unsigned long *visited, bool validate,
+				   int depth)
 {
 	struct uac3_clock_source_descriptor *source;
 	struct uac3_clock_selector_descriptor *selector;
 	struct uac3_clock_multiplier_descriptor *multiplier;
 
 	entity_id &= 0xff;
+
+	if (depth >= MAX_CLOCK_DEPTH) {
+		usb_audio_warn(chip,
+			 "%s(): clock topology is too deep, id %d.\n",
+			 __func__, entity_id);
+		return -EINVAL;
+	}
 
 	if (test_and_set_bit(entity_id, visited)) {
 		usb_audio_warn(chip,
@@ -426,7 +444,7 @@ static int __uac3_clock_find_source(struct snd_usb_audio *chip,
 		cur = ret;
 		ret = __uac3_clock_find_source(chip, fmt,
 					       selector->baCSourceID[ret - 1],
-					       visited, validate);
+					       visited, validate, depth + 1);
 		if (ret > 0) {
 			err = uac_clock_selector_set_val(chip, entity_id, cur);
 			if (err < 0)
@@ -445,7 +463,7 @@ static int __uac3_clock_find_source(struct snd_usb_audio *chip,
 
 			ret = __uac3_clock_find_source(chip, fmt,
 						       selector->baCSourceID[i - 1],
-						       visited, true);
+						       visited, true, depth + 1);
 			if (ret < 0)
 				continue;
 
@@ -468,7 +486,7 @@ static int __uac3_clock_find_source(struct snd_usb_audio *chip,
 	if (multiplier)
 		return __uac3_clock_find_source(chip, fmt,
 						multiplier->bCSourceID,
-						visited, validate);
+						visited, validate, depth + 1);
 
 	return -EINVAL;
 }
@@ -493,10 +511,10 @@ int snd_usb_clock_find_source(struct snd_usb_audio *chip,
 	switch (fmt->protocol) {
 	case UAC_VERSION_2:
 		return __uac_clock_find_source(chip, fmt, fmt->clock, visited,
-					       validate);
+					       validate, 0);
 	case UAC_VERSION_3:
 		return __uac3_clock_find_source(chip, fmt, fmt->clock, visited,
-					       validate);
+					       validate, 0);
 	default:
 		return -EINVAL;
 	}
