@@ -1354,6 +1354,30 @@ void rfcomm_dlc_accept(struct rfcomm_dlc *d)
 	rfcomm_send_msc(d->session, 1, d->dlci, d->v24_sig);
 }
 
+int rfcomm_dlc_get_conninfo(struct rfcomm_dlc *d, struct rfcomm_conninfo *ci)
+{
+	struct l2cap_chan *chan;
+	int err = -ENOTCONN;
+
+	rfcomm_lock();
+
+	if (d->session) {
+		chan = l2cap_pi(d->session->sock->sk)->chan;
+
+		l2cap_chan_lock(chan);
+		if (chan->conn) {
+			memset(ci, 0, sizeof(*ci));
+			ci->hci_handle = chan->conn->hcon->handle;
+			memcpy(ci->dev_class, chan->conn->hcon->dev_class, 3);
+			err = 0;
+		}
+		l2cap_chan_unlock(chan);
+	}
+
+	rfcomm_unlock();
+	return err;
+}
+
 static void rfcomm_check_accept(struct rfcomm_dlc *d)
 {
 	if (rfcomm_check_security(d)) {
