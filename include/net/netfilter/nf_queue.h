@@ -18,6 +18,7 @@ struct nf_queue_entry {
 	unsigned int		hook_index;	/* index in hook_entries->hook[] */
 
 	struct nf_hook_state	state;
+	bool			in_nf_duplicate;
 	u16			size; /* sizeof(entry) + saved route keys */
 
 	/* extra space to store route keys */
