@@ -487,8 +487,10 @@ struct sock *inet_csk_accept(struct sock *sk, int flags, int *err, bool kern)
 	req = reqsk_queue_remove(queue, sk);
 	newsk = req->sk;
 
-	if (sk->sk_protocol == IPPROTO_TCP &&
-	    tcp_rsk(req)->tfo_listener) {
+	/* reqsk_fastopen_remove() clears tfo_listener under this lock and
+	 * still uses the request after that, so don't test it without the lock.
+	 */
+	if (sk->sk_protocol == IPPROTO_TCP) {
 		spin_lock_bh(&queue->fastopenq.lock);
 		if (tcp_rsk(req)->tfo_listener) {
 			/* We are still waiting for the final ACK from 3WHS
