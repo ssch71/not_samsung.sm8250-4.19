@@ -399,7 +399,10 @@ static void snd_complete_urb(struct urb *urb)
 
 		if (snd_usb_endpoint_implicit_feedback_sink(ep)) {
 			spin_lock_irqsave(&ep->lock, flags);
-			list_add_tail(&ctx->ready_list, &ep->ready_playback_urbs);
+			/* don't re-queue after stop_urbs() flushed the list */
+			if (test_bit(EP_FLAG_RUNNING, &ep->flags))
+				list_add_tail(&ctx->ready_list,
+					      &ep->ready_playback_urbs);
 			spin_unlock_irqrestore(&ep->lock, flags);
 			queue_pending_output_urbs(ep);
 
