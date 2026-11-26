@@ -505,7 +505,25 @@ int key_instantiate_and_link(struct key *key,
 {
 	struct key_preparsed_payload prep;
 	struct assoc_array_edit *edit;
-	int ret;
+	int ret, srcu_idx;
+
+	/*
+	 * Hold key_type_srcu across key->type accesses and linking into
+	 * @keyring.  Pass 1 of key_garbage_collector() sets KEY_FLAG_DEAD
+	 * and runs synchronize_srcu(&key_type_srcu) before pass 2 unlinks
+	 * dead keys and pass 3 retypes them to key_type_dead.
+	 */
+	srcu_idx = srcu_read_lock(&key_type_srcu);
+
+	if (test_bit(KEY_FLAG_DEAD, &key->flags)) {
+		ret = -EKEYREVOKED;
+		goto out;
+	}
+
+	if (!key->type->instantiate) {
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
 
 	memset(&prep, 0, sizeof(prep));
 	prep.data = data;
@@ -542,6 +560,8 @@ error_link_end:
 error:
 	if (key->type->preparse)
 		key->type->free_preparse(&prep);
+out:
+	srcu_read_unlock(&key_type_srcu, srcu_idx);
 	return ret;
 }
 
@@ -575,7 +595,8 @@ int key_reject_and_link(struct key *key,
 			struct key *authkey)
 {
 	struct assoc_array_edit *edit;
-	int ret, awaken, link_ret = 0;
+	int ret, awaken, link_ret = 0, srcu_idx;
+	bool dead;
 
 	key_check(key);
 	key_check(keyring);
@@ -583,17 +604,45 @@ int key_reject_and_link(struct key *key,
 	awaken = 0;
 	ret = -EBUSY;
 
-	if (keyring) {
+	/*
+	 * Hold key_type_srcu across linking into @keyring.  If the key is
+	 * already marked dead, skip linking, key->sem, and negative
+	 * instantiation so wait_for_key_construction() wakes up and returns
+	 * -EKEYREVOKED via key_validate().
+	 */
+	srcu_idx = srcu_read_lock(&key_type_srcu);
+	dead = test_bit(KEY_FLAG_DEAD, &key->flags);
+
+	if (keyring && dead) {
+		link_ret = -EKEYREVOKED;
+	} else if (keyring) {
 		link_ret = __key_link_begin(keyring, &key->index_key, &edit);
 
 		/* keyring_restrict() installs it under the semaphore */
 		if (link_ret == 0 && keyring->restrict_link) {
 			__key_link_end(keyring, &key->index_key, edit);
-			return -EPERM;
+			ret = -EPERM;
+			goto out;
 		}
 	}
 
 	mutex_lock(&key_construction_mutex);
+
+	if (dead) {
+		if (key->state == KEY_IS_UNINSTANTIATED) {
+			if (test_and_clear_bit(KEY_FLAG_USER_CONSTRUCT,
+					       &key->flags))
+				awaken = 1;
+
+			ret = 0;
+
+			/* disable the authorisation key */
+			if (authkey)
+				key_revoke(authkey);
+		}
+		goto unlock;
+	}
+
 	down_write_nested(&key->sem, 2);
 
 	/* can't instantiate twice */
@@ -619,6 +668,7 @@ int key_reject_and_link(struct key *key,
 	}
 
 	up_write(&key->sem);
+unlock:
 	mutex_unlock(&key_construction_mutex);
 
 	if (keyring && link_ret == 0)
@@ -628,7 +678,10 @@ int key_reject_and_link(struct key *key,
 	if (awaken)
 		wake_up_bit(&key->flags, KEY_FLAG_USER_CONSTRUCT);
 
-	return ret == 0 ? link_ret : ret;
+	ret = ret == 0 ? link_ret : ret;
+out:
+	srcu_read_unlock(&key_type_srcu, srcu_idx);
+	return ret;
 }
 EXPORT_SYMBOL(key_reject_and_link);
 
