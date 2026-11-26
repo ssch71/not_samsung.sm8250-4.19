@@ -186,7 +186,13 @@ static int __power_supply_populate_supplied_from(struct device *dev,
 		if (np == epsy->of_node) {
 			dev_info(&psy->dev, "%s: Found supply : %s\n",
 				psy->desc->name, epsy->desc->name);
-			psy->supplied_from[i-1] = (char *)epsy->desc->name;
+			psy->supplied_from[i-1] = devm_kstrdup(&psy->dev,
+							       epsy->desc->name,
+							       GFP_KERNEL);
+			if (!psy->supplied_from[i-1]) {
+				of_node_put(np);
+				return -ENOMEM;
+			}
 			psy->num_supplies++;
 			of_node_put(np);
 			break;
