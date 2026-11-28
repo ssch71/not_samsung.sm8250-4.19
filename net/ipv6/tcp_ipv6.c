@@ -1501,6 +1501,12 @@ process:
 		struct sock *nsk;
 
 		sk = req->rsk_listener;
+		if (hdr->hop_limit < READ_ONCE(inet6_sk(sk)->min_hopcount)) {
+			__NET_INC_STATS(net, LINUX_MIB_TCPMINTTLDROP);
+			sk_drops_add(sk, skb);
+			reqsk_put(req);
+			goto discard_it;
+		}
 		if (tcp_v6_inbound_md5_hash(sk, skb)) {
 			sk_drops_add(sk, skb);
 			reqsk_put(req);
