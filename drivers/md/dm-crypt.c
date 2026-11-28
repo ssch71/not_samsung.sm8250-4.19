@@ -2652,7 +2652,12 @@ static int crypt_ctr_optional(struct dm_target *ti, unsigned int argc, char **ar
 				return -EINVAL;
 			}
 			cc->on_disk_tag_size = val;
-			sval = strchr(opt_string + strlen("integrity:"), ':') + 1;
+			sval = strchr(opt_string + strlen("integrity:"), ':');
+			if (!sval) {
+				ti->error = "Invalid integrity arguments";
+				return -EINVAL;
+			}
+			sval++;
 			if (!strcasecmp(sval, "aead")) {
 				set_bit(CRYPT_MODE_INTEGRITY_AEAD, &cc->cipher_flags);
 			} else  if (strcasecmp(sval, "none")) {
