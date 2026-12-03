@@ -933,7 +933,7 @@ static int u32_change(struct net *net, struct sk_buff *in_skb,
 		      struct netlink_ext_ack *extack)
 {
 	struct tc_u_common *tp_c = tp->data;
-	struct tc_u_hnode *ht;
+	struct tc_u_hnode *ht, *ht_down;
 	struct tc_u_knode *n;
 	struct tc_u32_sel *s;
 	struct nlattr *opt = tca[TCA_OPTIONS];
@@ -1232,6 +1232,9 @@ static int u32_change(struct net *net, struct sk_buff *in_skb,
 	}
 
 errhw:
+	ht_down = rtnl_dereference(n->ht_down);
+	if (ht_down)
+		ht_down->refcnt--;
 #ifdef CONFIG_CLS_U32_MARK
 	free_percpu(n->pcpu_success);
 #endif
