@@ -884,6 +884,15 @@ next:
 		if (likely(skb != NULL))
 			break;
 
+		if (unlikely(!cl->prio_activity)) {
+			struct htb_class *next = htb_lookup_leaf(hprio, prio);
+
+			if (cl == start)
+				start = next;
+			cl = next;
+			goto next;
+		}
+
 		qdisc_warn_nonwc("htb", cl->un.leaf.q);
 		htb_next_rb_node(level ? &cl->parent->un.inner.clprio[prio].ptr:
 					 &q->hlevel[0].hprio[prio].ptr);
