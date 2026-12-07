@@ -175,16 +175,25 @@ static void rt6_uncached_list_flush_dev(struct net *net, struct net_device *dev)
 		list_for_each_entry(rt, &ul->head, rt6i_uncached) {
 			struct inet6_dev *rt_idev = rt->rt6i_idev;
 			struct net_device *rt_dev = rt->dst.dev;
+			struct fib6_info *from;
+			bool release_fib = false;
 
 			if (rt_idev && rt_idev->dev == dev) {
 				rt->rt6i_idev = in6_dev_get(loopback_dev);
 				in6_dev_put(rt_idev);
+				release_fib = true;
 			}
 
 			if (rt_dev == dev) {
 				rt->dst.dev = loopback_dev;
 				dev_hold(rt->dst.dev);
 				dev_put(rt_dev);
+				release_fib = true;
+			}
+
+			if (release_fib) {
+				from = xchg((__force struct fib6_info **)&rt->from, NULL);
+				fib6_info_release(from);
 			}
 		}
 		spin_unlock_bh(&ul->lock);
