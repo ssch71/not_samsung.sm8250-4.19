@@ -982,8 +982,14 @@ int inet_csk_listen_start(struct sock *sk, int backlog)
 	}
 
 	inet_sk_set_state(sk, TCP_CLOSE);
+
+	/* A reqs of an earlier listen() might have queued children while we
+	 * were transiently in TCP_LISTEN state, drain them.
+	 */
+	inet_csk_listen_stop(sk);
 	return err;
 }
+
 EXPORT_SYMBOL_GPL(inet_csk_listen_start);
 
 static void inet_child_forget(struct sock *sk, struct request_sock *req,
