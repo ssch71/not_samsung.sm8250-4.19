@@ -3639,7 +3639,12 @@ static void f2fs_write_failed(struct inode *inode, loff_t to)
 		f2fs_down_write(&F2FS_I(inode)->i_mmap_sem);
 
 		truncate_pagecache(inode, i_size);
-		f2fs_truncate_blocks(inode, i_size, true);
+		/*
+		 * Atomic write doesn't allocate blocks in the original inode,
+		 * which holds committed data, so don't truncate it.
+		 */
+		if (!f2fs_is_atomic_file(inode))
+			f2fs_truncate_blocks(inode, i_size, true);
 
 		f2fs_up_write(&F2FS_I(inode)->i_mmap_sem);
 		f2fs_up_write(&F2FS_I(inode)->i_gc_rwsem[WRITE]);
