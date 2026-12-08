@@ -2942,7 +2942,7 @@ static int tun_set_ebpf(struct tun_struct *tun, struct tun_prog **prog_p,
 			void __user *data)
 {
 	struct bpf_prog *prog;
-	int fd;
+	int fd, ret;
 
 	if (copy_from_user(&fd, data, sizeof(fd)))
 		return -EFAULT;
@@ -2955,7 +2955,11 @@ static int tun_set_ebpf(struct tun_struct *tun, struct tun_prog **prog_p,
 			return PTR_ERR(prog);
 	}
 
-	return __tun_set_ebpf(tun, prog_p, prog);
+	ret = __tun_set_ebpf(tun, prog_p, prog);
+	if (ret && prog)
+		bpf_prog_put(prog);
+
+	return ret;
 }
 
 /* Return correct value for tun->dev->addr_len based on tun->dev->type. */
