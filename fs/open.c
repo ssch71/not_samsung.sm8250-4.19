@@ -808,8 +808,15 @@ static int do_dentry_open(struct file *f,
 			goto cleanup_all;
 	}
 	f->f_mode |= FMODE_OPENED;
-	if ((f->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ)
+	if ((f->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ) {
 		i_readcount_inc(inode);
+		/*
+		 * Order before break_lease(), pairs with generic_add_lease().
+		 * Only regular files can get a write lease.
+		 */
+		if (IS_ENABLED(CONFIG_FILE_LOCKING) && S_ISREG(inode->i_mode))
+			smp_mb__after_atomic();
+	}
 	if ((f->f_mode & FMODE_READ) &&
 	     likely(f->f_op->read || f->f_op->read_iter))
 		f->f_mode |= FMODE_CAN_READ;
