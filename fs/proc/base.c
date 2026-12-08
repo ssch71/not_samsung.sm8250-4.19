@@ -3173,12 +3173,31 @@ void proc_flush_task(struct task_struct *task)
 	}
 }
 
+static struct inode *proc_pid_make_base_inode(struct dentry *dentry,
+				struct task_struct *task, umode_t mode)
+{
+	struct inode *inode;
+
+	inode = proc_pid_make_inode(dentry->d_sb, task, mode);
+	if (!inode)
+		return NULL;
+
+	/* de_thread() can have given @task another pid since it was found */
+	if (pid_nr_ns(PROC_I(inode)->pid, dentry->d_sb->s_fs_info) !=
+	    name_to_int(&dentry->d_name)) {
+		iput(inode);
+		return NULL;
+	}
+
+	return inode;
+}
+
 static struct dentry *proc_pid_instantiate(struct dentry * dentry,
 				   struct task_struct *task, const void *ptr)
 {
 	struct inode *inode;
 
-	inode = proc_pid_make_inode(dentry->d_sb, task, S_IFDIR | S_IRUGO | S_IXUGO);
+	inode = proc_pid_make_base_inode(dentry, task, S_IFDIR | S_IRUGO | S_IXUGO);
 	if (!inode)
 		return ERR_PTR(-ENOENT);
 
@@ -3469,7 +3488,7 @@ static struct dentry *proc_task_instantiate(struct dentry *dentry,
 	struct task_struct *task, const void *ptr)
 {
 	struct inode *inode;
-	inode = proc_pid_make_inode(dentry->d_sb, task, S_IFDIR | S_IRUGO | S_IXUGO);
+	inode = proc_pid_make_base_inode(dentry, task, S_IFDIR | S_IRUGO | S_IXUGO);
 	if (!inode)
 		return ERR_PTR(-ENOENT);
 
