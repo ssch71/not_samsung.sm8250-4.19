@@ -419,6 +419,8 @@ void tcp_ca_openreq_child(struct sock *sk, const struct dst_entry *dst)
 	    (!icsk->icsk_ca_setsockopt ||
 	     !try_module_get(icsk->icsk_ca_ops->owner)))
 		tcp_assign_congestion_control(sk);
+	else
+		memset(icsk->icsk_ca_priv, 0, sizeof(icsk->icsk_ca_priv));
 
 	tcp_set_ca_state(sk, TCP_CA_Open);
 }
