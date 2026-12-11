@@ -958,6 +958,7 @@ static ssize_t ext_prop_type_store(struct config_item *item,
 		goto end;
 	}
 
+	desc->ext_prop_len -= ext_prop->data_len;
 	if ((ext_prop->type == USB_EXT_PROP_BINARY ||
 	    ext_prop->type == USB_EXT_PROP_LE32 ||
 	    ext_prop->type == USB_EXT_PROP_BE32) &&
@@ -968,6 +969,7 @@ static ssize_t ext_prop_type_store(struct config_item *item,
 		  type == USB_EXT_PROP_LE32 ||
 		  type == USB_EXT_PROP_BE32))
 		ext_prop->data_len >>= 1;
+	desc->ext_prop_len += ext_prop->data_len;
 	ext_prop->type = type;
 	ret = len;
 
