@@ -63,15 +63,15 @@ make O="$OUT_DIR" ARCH=arm64 $DEFCONFIG
 make O="$OUT_DIR" ARCH=arm64 olddefconfig
 
 echo -e "\n${YELLOW}Starting compilation...${NC}\n"
-make -j$(nproc) O="$OUT_DIR" Image.gz-dtb
+make -j$(nproc) O="$OUT_DIR" Image
 make -j$(nproc) O="$OUT_DIR" dtbs
 make -j$(nproc) O="$OUT_DIR" dtbo.img
 
 # ===== Verify Image =====
-if [ -f "$OUT_DIR/arch/arm64/boot/Image.gz-dtb" ]; then
-    echo -e "${GREEN}Kernel Image.gz-dtb found!${NC}"
+if [ -f "$OUT_DIR/arch/arm64/boot/Image" ]; then
+    echo -e "${GREEN}Kernel Image found!${NC}"
 else
-    echo -e "${RED}Compilation failed! Image.gz-dtb not found.${NC}"
+    echo -e "${RED}Compilation failed! Image not found.${NC}"
     exit 1
 fi
 
@@ -102,9 +102,9 @@ fi
 
 echo -e "📦 Packaging AnyKernel3 zip for $DEVICE"
 cd "$AK3_DIR" || exit 1
-rm -f Image.gz-dtb dtb dtbo.img
+rm -f Image dtb dtbo.img
 
-cp "$KERNEL_DIR/$OUT_DIR/arch/arm64/boot/Image.gz-dtb" Image.gz-dtb
+cp "$KERNEL_DIR/$OUT_DIR/arch/arm64/boot/Image" Image
 [ -f "$KERNEL_DIR/$OUT_DIR/dtb" ] && cp "$KERNEL_DIR/$OUT_DIR/dtb" dtb
 [ -f "$KERNEL_DIR/$OUT_DIR/dtbo.img" ] && cp "$KERNEL_DIR/$OUT_DIR/dtbo.img" dtbo.img
 
