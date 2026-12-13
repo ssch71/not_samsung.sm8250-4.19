@@ -920,6 +920,7 @@ static int hidg_bind(struct usb_configuration *c, struct usb_function *f)
 	struct usb_ep		*ep;
 	struct f_hidg		*hidg = func_to_hidg(f);
 	struct usb_string	*us;
+	unsigned long		flags;
 	int			status;
 
 	/* maybe allocate device-global string IDs, and patch descriptors */
@@ -951,7 +952,10 @@ static int hidg_bind(struct usb_configuration *c, struct usb_function *f)
 	}
 
 	/* used only if use_out_ep == 1 */
+	spin_lock_irqsave(&hidg->read_spinlock, flags);
+	kfree(hidg->set_report_buf);
 	hidg->set_report_buf = NULL;
+	spin_unlock_irqrestore(&hidg->read_spinlock, flags);
 
 	/* set descriptor dynamic values */
 	hidg_interface_desc.bInterfaceSubClass = hidg->bInterfaceSubClass;
