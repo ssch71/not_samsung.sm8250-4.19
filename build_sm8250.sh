@@ -63,7 +63,7 @@ make O="$OUT_DIR" ARCH=arm64 $DEFCONFIG
 make O="$OUT_DIR" ARCH=arm64 olddefconfig
 
 echo -e "\n${YELLOW}Starting compilation...${NC}\n"
-make -j$(nproc) O="$OUT_DIR" Image
+make -j$(nproc) O="$OUT_DIR" Image || exit 1
 make -j$(nproc) O="$OUT_DIR" dtbs
 make -j$(nproc) O="$OUT_DIR" dtbo.img
 
