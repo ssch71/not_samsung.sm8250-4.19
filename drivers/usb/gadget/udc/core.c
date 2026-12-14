@@ -175,7 +175,10 @@ struct usb_request *usb_ep_alloc_request(struct usb_ep *ep,
 
 	req = ep->ops->alloc_request(ep, gfp_flags);
 
-	trace_usb_ep_alloc_request(ep, req, req ? 0 : -ENOMEM);
+	if (!req)
+		return NULL;
+
+	trace_usb_ep_alloc_request(ep, req, 0);
 
 	return req;
 }
