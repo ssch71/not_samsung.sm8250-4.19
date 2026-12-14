@@ -6554,10 +6554,12 @@ NG:
 
 static void fod_enable(void *device_data)
 {
+	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
+
 	sec_cmd_set_default_result(sec);
 	sec->cmd_state = SEC_CMD_STATUS_OK;
+	sec_cmd_set_cmd_exit(sec);
 	return;
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
 	struct sec_ts_data *ts = container_of(sec, struct sec_ts_data, sec);
 	char buff[SEC_CMD_STR_LEN] = { 0 };
 
