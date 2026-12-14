@@ -4341,7 +4341,7 @@ static bool is_sb_event(struct perf_event *event)
 	if (attr->mmap || attr->mmap_data || attr->mmap2 ||
 	    attr->comm || attr->comm_exec ||
 	    attr->task ||
-	    attr->context_switch)
+	    attr->context_switch || attr->namespaces)
 		return true;
 	return false;
 }
