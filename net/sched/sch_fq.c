@@ -715,18 +715,22 @@ static int fq_change(struct Qdisc *sch, struct nlattr *opt,
 	if (err < 0)
 		return err;
 
-	sch_tree_lock(sch);
-
 	fq_log = q->fq_trees_log;
 
+	/* Validate every attribute before committing any of them. */
 	if (tb[TCA_FQ_BUCKETS_LOG]) {
 		u32 nval = nla_get_u32(tb[TCA_FQ_BUCKETS_LOG]);
 
-		if (nval >= 1 && nval <= ilog2(256*1024))
-			fq_log = nval;
-		else
-			err = -EINVAL;
+		if (nval < 1 || nval > ilog2(256 * 1024))
+			return -EINVAL;
+		fq_log = nval;
 	}
+	if (tb[TCA_FQ_RATE_ENABLE] &&
+	    nla_get_u32(tb[TCA_FQ_RATE_ENABLE]) > 1)
+		return -EINVAL;
+
+	sch_tree_lock(sch);
+
 	if (tb[TCA_FQ_PLIMIT])
 		sch->limit = nla_get_u32(tb[TCA_FQ_PLIMIT]);
 
@@ -753,14 +757,8 @@ static int fq_change(struct Qdisc *sch, struct nlattr *opt,
 		q->low_rate_threshold =
 			nla_get_u32(tb[TCA_FQ_LOW_RATE_THRESHOLD]);
 
-	if (tb[TCA_FQ_RATE_ENABLE]) {
-		u32 enable = nla_get_u32(tb[TCA_FQ_RATE_ENABLE]);
-
-		if (enable <= 1)
-			q->rate_enable = enable;
-		else
-			err = -EINVAL;
-	}
+	if (tb[TCA_FQ_RATE_ENABLE])
+		q->rate_enable = nla_get_u32(tb[TCA_FQ_RATE_ENABLE]);
 
 	if (tb[TCA_FQ_FLOW_REFILL_DELAY]) {
 		u32 usecs_delay = nla_get_u32(tb[TCA_FQ_FLOW_REFILL_DELAY]) ;
