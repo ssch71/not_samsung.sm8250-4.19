@@ -255,6 +255,21 @@ static int tcp_v6_connect(struct sock *sk, struct sockaddr *uaddr,
 		return err;
 	}
 
+	/* A socket that was connected to an IPv4-mapped address and then
+	 * disconnected keeps the mapped (AF_INET) operations: tcp_disconnect()
+	 * does not restore them, and the mapped block above only reverts them
+	 * on the tcp_v4_connect() error path.  Reconnecting to a native IPv6
+	 * address must therefore restore the IPv6 operations, otherwise an
+	 * IPv6 skb is processed by tcp_v4_do_rcv() / tcp_v4_send_reset(),
+	 * confusing IPv6 header bytes for IPv4 options.
+	 * Paired with READ_ONCE() in tcp_(get|set)sockopt().
+	 */
+	WRITE_ONCE(icsk->icsk_af_ops, &ipv6_specific);
+	sk->sk_backlog_rcv = tcp_v6_do_rcv;
+#ifdef CONFIG_TCP_MD5SIG
+	tp->af_specific = &tcp_sock_ipv6_specific;
+#endif
+
 	if (!ipv6_addr_any(&sk->sk_v6_rcv_saddr))
 		saddr = &sk->sk_v6_rcv_saddr;
 
