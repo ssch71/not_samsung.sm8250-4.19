@@ -3168,9 +3168,6 @@ void ext4_ext_release(struct super_block *sb)
 		return;
 
 #ifdef EXTENTS_STATS
-	/* Do not cache extents that are in the process of being modified. */
-	flags |= EXT4_EX_NOCACHE;
-
 	if (EXT4_SB(sb)->s_ext_blocks && EXT4_SB(sb)->s_ext_extents) {
 		struct ext4_sb_info *sbi = EXT4_SB(sb);
 		printk(KERN_ERR "EXT4-fs: %lu blocks in %lu extents (%lu ave)\n",
@@ -3250,7 +3247,11 @@ static int ext4_split_extent_at(handle_t *handle,
 	BUG_ON((split_flag & (EXT4_EXT_DATA_VALID1 | EXT4_EXT_DATA_VALID2)) ==
 	       (EXT4_EXT_DATA_VALID1 | EXT4_EXT_DATA_VALID2));
 
+	/* Do not cache extents that are in the process of being modified. */
+	flags |= EXT4_EX_NOCACHE;
+
 	ext_debug("ext4_split_extents_at: inode %lu, logical"
+
 		"block %llu\n", inode->i_ino, (unsigned long long)split);
 
 	ext4_ext_show_leaf(inode, path);
