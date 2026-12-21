@@ -1476,7 +1476,10 @@ static void do_one_broadcast(struct sock *sk,
 		p->skb2 = NULL;
 		goto out;
 	}
+	skb_reset_network_header(p->skb2);
+	skb_reset_mac_header(p->skb2);
 	if (sk_filter(sk, p->skb2)) {
+
 		kfree_skb(p->skb2);
 		p->skb2 = NULL;
 		goto out;
@@ -1486,8 +1489,6 @@ static void do_one_broadcast(struct sock *sk,
 		NETLINK_CB(p->skb2).nsid_is_set = true;
 	val = netlink_broadcast_deliver(sk, p->skb2);
 	if (val < 0) {
-	skb_reset_network_header(p->skb2);
-	skb_reset_mac_header(p->skb2);
 		netlink_overrun(sk);
 		if (nlk->flags & NETLINK_F_BROADCAST_SEND_ERROR)
 			p->delivery_failure = 1;
