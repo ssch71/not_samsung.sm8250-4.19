@@ -1373,12 +1373,16 @@ static int snd_ctl_elem_add(struct snd_ctl_file *file,
 
 	/* This function manage to free the instance on failure. */
 	down_write(&card->controls_rwsem);
-	err = __snd_ctl_add(card, kctl);
+	if (card->shutdown)
+		err = -ENODEV;
+	else
+		err = __snd_ctl_add(card, kctl);
 	if (err < 0) {
 		snd_ctl_free_one(kctl);
 		goto unlock;
 	}
 	offset = snd_ctl_get_ioff(kctl, &info->id);
+
 	snd_ctl_build_ioff(&info->id, kctl, offset);
 	/*
 	 * Here we cannot fill any field for the number of elements added by
