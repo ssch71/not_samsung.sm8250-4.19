@@ -1349,6 +1349,8 @@ retry:
 	if (netlink_is_kernel(sk))
 		return netlink_unicast_kernel(sk, skb, ssk);
 
+	skb_reset_network_header(skb);
+	skb_reset_mac_header(skb);
 	if (sk_filter(sk, skb)) {
 		err = skb->len;
 		kfree_skb(skb);
@@ -1498,6 +1500,8 @@ static void do_one_broadcast(struct sock *sk,
 
 	val = netlink_broadcast_deliver(sk, p->skb2);
 	if (val < 0) {
+	skb_reset_network_header(p->skb2);
+	skb_reset_mac_header(p->skb2);
 		netlink_overrun(sk);
 		if (nlk->flags & NETLINK_F_BROADCAST_SEND_ERROR)
 			p->delivery_failure = 1;
