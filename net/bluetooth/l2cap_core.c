@@ -5878,6 +5878,8 @@ static inline void l2cap_sig_channel(struct l2cap_conn *conn,
 	l2cap_raw_recv(conn, skb);
 
 	if (hcon->type != ACL_LINK)
+		goto drop;
+
 	/*
 	 * Bluetooth Core v5.4, Vol 3, Part A, Section 4: the BR/EDR
 	 * signaling channel has a fixed signaling MTU (MTUsig) whose
@@ -5914,8 +5916,6 @@ static inline void l2cap_sig_channel(struct l2cap_conn *conn,
 		l2cap_sig_send_mtu_rej(conn, ident);
 		goto drop;
 	}
-
-		goto drop;
 
 	while (len >= L2CAP_CMD_HDR_SIZE) {
 		u16 cmd_len;
