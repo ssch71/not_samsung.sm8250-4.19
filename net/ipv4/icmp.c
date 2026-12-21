@@ -523,6 +523,9 @@ static struct rtable *icmp_route_lookup(struct net *net,
 	if (!IS_ERR(rt)) {
 		if (rt != rt2)
 			return rt;
+		if (inet_addr_type_dev_table(net, route_lookup_dev,
+					     fl4->daddr) == RTN_LOCAL)
+			return rt;
 	} else if (PTR_ERR(rt) == -EPERM) {
 		rt = NULL;
 	} else
@@ -568,7 +571,27 @@ static struct rtable *icmp_route_lookup(struct net *net,
 		dst_release(&rt2->dst);
 		rt2 = skb_rtable(skb_in);
 		skb_in->_skb_refdst = orefdst; /* restore old refdst */
+
+		/*
+		 * fl4_dec.daddr is not expected to be local here, but it can be
+		 * added to an interface concurrently, in which case
+		 * ip_route_input() returns a LOCAL route. It can also fail to
+		 * build a forwarding route towards fl4_dec.daddr, for example,
+		 * when forwarding is disabled, and return an UNREACHABLE route.
+		 * Both cases will result in a route with dst.output=ip_rt_bug,
+		 * which must not be used for output.
+		 */
+		if (!err && rt2 && rt2->rt_type == RTN_LOCAL)
+			net_warn_ratelimited("detected local route for %pI4 during ICMP sending, src %pI4\n",
+					     &fl4_dec.daddr, &fl4_dec.saddr);
+		if (!err && rt2 &&
+		    (rt2->rt_type == RTN_LOCAL || rt2->rt_type == RTN_UNREACHABLE)) {
+			dst_release(&rt2->dst);
+
+			err = -EINVAL;
+		}
 	}
+
 
 	if (err)
 		goto relookup_failed;

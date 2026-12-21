@@ -798,6 +798,7 @@ bool sk_mc_loop(struct sock *sk)
 {
 	if (dev_recursion_level())
 		return false;
+	sk = sk_to_full_sk(sk);
 	if (!sk)
 		return true;
 	/* IPV6_ADDRFORM can change sk->sk_family under us. */
@@ -1063,6 +1064,13 @@ set_rcvbuf:
 
 	case SO_ATTACH_FILTER: {
 		struct sock_fprog fprog;
+
+		if ((sk->sk_family == AF_INET || sk->sk_family == AF_INET6) &&
+		    sk->sk_type == SOCK_STREAM && sk->sk_protocol == IPPROTO_TCP &&
+		    !ns_capable(sock_net(sk)->user_ns, CAP_NET_ADMIN)) {
+			ret = -EPERM;
+			break;
+		}
 
 		ret = copy_bpf_fprog_from_user(&fprog, optval, optlen);
 		if (!ret)

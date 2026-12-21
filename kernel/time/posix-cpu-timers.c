@@ -28,7 +28,7 @@ static void posix_cpu_timer_rearm(struct k_itimer *timer);
  */
 void update_rlimit_cpu(struct task_struct *task, unsigned long rlim_new)
 {
-	u64 nsecs = rlim_new * NSEC_PER_SEC;
+	u64 nsecs = (u64)rlim_new * NSEC_PER_SEC;
 
 	spin_lock_irq(&task->sighand->siglock);
 	set_process_cpu_timer(task, CPUCLOCK_PROF, &nsecs, NULL);
@@ -1320,10 +1320,11 @@ static int do_cpu_nanosleep(const clockid_t which_clock, int flags,
 		 */
 		expires = timer.it.cpu.expires;
 		error = posix_cpu_timer_set(&timer, 0, &zero_it, &it);
-		if (!error) {
+		if (error != TIMER_RETRY) {
 			/*
-			 * Timer is now unarmed, deletion can not fail.
+			 * Unarmed or target gone (-ESRCH), deletion can not fail.
 			 */
+
 			posix_cpu_timer_del(&timer);
 		}
 		spin_unlock_irq(&timer.it_lock);

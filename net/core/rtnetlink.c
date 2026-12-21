@@ -1885,6 +1885,7 @@ bool rtnl_dev_link_net_capable(const struct net_device *dev,
 EXPORT_SYMBOL_GPL(rtnl_dev_link_net_capable);
 
 static int rtnl_dump_ifinfo(struct sk_buff *skb, struct netlink_callback *cb)
+
 {
 	struct net *net = sock_net(skb->sk);
 	struct net *tgt_net = net;

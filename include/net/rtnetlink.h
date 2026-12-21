@@ -185,4 +185,5 @@ bool rtnl_dev_link_net_capable(const struct net_device *dev,
 
 #define MODULE_ALIAS_RTNL_LINK(kind) MODULE_ALIAS("rtnl-link-" kind)
 
+
 #endif

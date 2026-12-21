@@ -1048,6 +1048,7 @@ static int vti6_changelink(struct net_device *dev, struct nlattr *tb[],
 
 	ip6n = net_generic(net, vti6_net_id);
 	if (dev == ip6n->fb_tnl_dev)
+
 		return -EINVAL;
 
 	vti6_netlink_parms(data, &p);

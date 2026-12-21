@@ -519,6 +519,7 @@ static int ipip_changelink(struct net_device *dev, struct nlattr *tb[],
 		return -EPERM;
 
 	if (ipip_netlink_encap_parms(data, &ipencap)) {
+
 		int err = ip_tunnel_encap_setup(t, &ipencap);
 
 		if (err < 0)
