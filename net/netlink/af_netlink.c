@@ -2211,8 +2211,8 @@ static int netlink_dump(struct sock *sk)
 	struct module *module;
 	int err = -ENOBUFS;
 	int alloc_min_size;
-	unsigned int rmem;
 	int alloc_size;
+
 
 	mutex_lock(nlk->cb_mutex);
 	if (!nlk->cb_running) {
