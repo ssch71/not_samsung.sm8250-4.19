@@ -1312,6 +1312,11 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 #ifdef CONFIG_CFG80211_WEXT
 			kzfree(wdev->wext.keys);
 #endif
+			/*
+			 * A NETLINK_URELEASE notifier that already found this
+			 * wdev may still queue the work, so wait for it first.
+			 */
+			synchronize_rcu();
 			flush_work(&wdev->disconnect_wk);
 			cfg80211_cqm_config_free(wdev);
 		}
