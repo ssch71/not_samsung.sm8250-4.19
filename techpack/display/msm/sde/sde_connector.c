@@ -94,16 +94,25 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 
 	/*
 	 * PAC panels use a candela map keyed by (UI level * 100), e.g. 25500
-	 * for UI level 255. Userspace (lights HAL) writes the plain UI level
-	 * (0..~486), so scale it here, otherwise every level falls in the first
-	 * rows of the table and the panel stays at ~3 nits.
+	 * for UI level 255. Some lights HALs write the plain UI level
+	 * (0..~486), which has to be scaled here, otherwise every level falls
+	 * in the first rows of the table and the panel stays at ~3 nits.
+	 *
+	 * Other HALs write the scaled value already. There 1..1000 are the
+	 * dimmest levels, and scaling them again makes the panel flash at full
+	 * brightness. A plain UI level is never above 1000, so the first larger
+	 * value tells that the HAL scales by itself: stop scaling from then on.
 	 */
 	{
 		struct samsung_display_driver_data *ss_vdd = display->panel->panel_private;
+		static bool hal_scales;
 
-		if (ss_vdd && ss_vdd->br_info.common_br.pac &&
-				brightness > 0 && brightness <= 1000)
-			brightness *= 100;
+		if (brightness > 1000)
+			hal_scales = true;
+
+		if (ss_vdd && ss_vdd->br_info.common_br.pac && !hal_scales)
+			brightness = min_t(int, brightness * 100,
+					display->panel->bl_config.bl_max_level);
 	}
 
 	/* map UI brightness into driver backlight level with rounding */
