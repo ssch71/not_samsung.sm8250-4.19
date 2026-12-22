@@ -137,7 +137,9 @@ static void u_audio_iso_complete(struct usb_ep *ep, struct usb_request *req)
 		 * size and decrease the accumulator.
 		 */
 		if (uac->p_residue / uac->p_interval >= uac->p_framesize) {
-			req->length += uac->p_framesize;
+			/* the request buffer holds max_psize bytes */
+			if (req->length + uac->p_framesize <= prm->max_psize)
+				req->length += uac->p_framesize;
 			uac->p_residue -= uac->p_framesize *
 					   uac->p_interval;
 		}
