@@ -1459,8 +1459,12 @@ mtp_function_bind(struct usb_configuration *c, struct usb_function *f)
 	/* allocate endpoints */
 	ret = mtp_create_bulk_endpoints(dev, &mtp_fullspeed_in_desc,
 			&mtp_fullspeed_out_desc, &mtp_intr_desc);
-	if (ret)
+	if (ret) {
+		kfree(f->os_desc_table);
+		f->os_desc_table = NULL;
+		f->os_desc_n = 0;
 		return ret;
+	}
 
 	/* support high speed hardware */
 	if (gadget_is_dualspeed(c->cdev->gadget)) {
@@ -1516,6 +1520,7 @@ mtp_function_unbind(struct usb_configuration *c, struct usb_function *f)
 	mutex_unlock(&dev->read_mutex);
 
 	kfree(f->os_desc_table);
+	f->os_desc_table = NULL;
 	f->os_desc_n = 0;
 	fi_mtp->func_inst.f = NULL;
 }
