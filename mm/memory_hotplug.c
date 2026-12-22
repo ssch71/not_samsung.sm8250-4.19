@@ -957,6 +957,7 @@ static void reset_node_present_pages(pg_data_t *pgdat)
 /* we are OK calling __meminit stuff here - we have CONFIG_MEMORY_HOTPLUG */
 static pg_data_t __ref *hotadd_new_pgdat(int nid, u64 start)
 {
+	struct per_cpu_nodestat __percpu *p;
 	struct pglist_data *pgdat;
 	unsigned long start_pfn = PFN_DOWN(start);
 
@@ -985,7 +986,10 @@ static pg_data_t __ref *hotadd_new_pgdat(int nid, u64 start)
 
 	/* init node's zones as empty zones, we don't have any present pages.*/
 	free_area_init_core_hotplug(nid);
-	pgdat->per_cpu_nodestats = alloc_percpu(struct per_cpu_nodestat);
+	p = alloc_percpu(struct per_cpu_nodestat);
+	if (!p)
+		return NULL;
+	pgdat->per_cpu_nodestats = p;
 
 	/*
 	 * The node we allocated has no zone fallback lists. For avoiding

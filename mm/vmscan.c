@@ -1200,6 +1200,16 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 		if (!trylock_page(page))
 			goto keep;
 
+		if (PageHWPoison(page)) {
+			/* The page can't be written out or swapped, drop it. */
+			if (page_mapped(page))
+				try_to_unmap(page, TTU_IGNORE_MLOCK |
+						   TTU_IGNORE_ACCESS, NULL);
+			unlock_page(page);
+			put_page(page);
+			continue;
+		}
+
 		VM_BUG_ON_PAGE(PageActive(page), page);
 		if (pgdat)
 			VM_BUG_ON_PAGE(page_pgdat(page) != pgdat, page);
@@ -1405,11 +1415,18 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 		if (page_mapped(page)) {
 			enum ttu_flags flags = ttu_flags | TTU_BATCH_FLUSH;
 			bool was_swapbacked = PageSwapBacked(page);
+			bool unmapped;
 
 			if (unlikely(PageTransHuge(page)))
 				flags |= TTU_SPLIT_HUGE_PMD;
-
-			if (!try_to_unmap(page, flags, sc->target_vma)) {
+			unmapped = try_to_unmap(page, flags, sc->target_vma);
+			/*
+			 * Flush deferred writable TLB entries before we could
+			 * drop the page lock and others could start writeback.
+			 */
+			if (PageDirty(page))
+				try_to_unmap_flush_dirty();
+			if (!unmapped) {
 				nr_unmap_fail++;
 				if (!was_swapbacked && PageSwapBacked(page))
 					nr_lazyfree_fail++;
@@ -1451,12 +1468,6 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 			if (!sc->may_writepage)
 				goto keep_locked;
 
-			/*
-			 * Page is dirty. Flush the TLB if a writable entry
-			 * potentially exists to avoid CPU writes after IO
-			 * starts and then write it out here.
-			 */
-			try_to_unmap_flush_dirty();
 			switch (pageout(page, mapping, sc)) {
 			case PAGE_KEEP:
 				goto keep_locked;

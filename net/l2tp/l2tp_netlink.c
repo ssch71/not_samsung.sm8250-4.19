@@ -202,6 +202,14 @@ static int l2tp_nl_cmd_tunnel_create(struct sk_buff *skb, struct genl_info *info
 #if IS_ENABLED(CONFIG_IPV6)
 		if (info->attrs[L2TP_ATTR_IP6_SADDR] &&
 		    info->attrs[L2TP_ATTR_IP6_DADDR]) {
+			/* the policy only sets an upper bound */
+			if (nla_len(info->attrs[L2TP_ATTR_IP6_SADDR]) !=
+			    sizeof(struct in6_addr) ||
+			    nla_len(info->attrs[L2TP_ATTR_IP6_DADDR]) !=
+			    sizeof(struct in6_addr)) {
+				ret = -EINVAL;
+				goto out;
+			}
 			cfg.local_ip6 = nla_data(
 				info->attrs[L2TP_ATTR_IP6_SADDR]);
 			cfg.peer_ip6 = nla_data(
@@ -684,10 +692,9 @@ static int l2tp_nl_cmd_session_modify(struct sk_buff *skb, struct genl_info *inf
 	if (info->attrs[L2TP_ATTR_RECV_SEQ])
 		session->recv_seq = nla_get_u8(info->attrs[L2TP_ATTR_RECV_SEQ]);
 
-	if (info->attrs[L2TP_ATTR_SEND_SEQ]) {
-		session->send_seq = nla_get_u8(info->attrs[L2TP_ATTR_SEND_SEQ]);
-		l2tp_session_set_header_len(session, session->tunnel->version);
-	}
+	if (info->attrs[L2TP_ATTR_SEND_SEQ])
+		WRITE_ONCE(session->send_seq,
+			   !!nla_get_u8(info->attrs[L2TP_ATTR_SEND_SEQ]));
 
 	if (info->attrs[L2TP_ATTR_LNS_MODE])
 		session->lns_mode = nla_get_u8(info->attrs[L2TP_ATTR_LNS_MODE]);

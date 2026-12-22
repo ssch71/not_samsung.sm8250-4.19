@@ -2889,6 +2889,8 @@ static void lru_gen_swap_refault(struct page *page, swp_entry_t entry)
 }
 #endif /* CONFIG_LRU_GEN */
 
+static DECLARE_WAIT_QUEUE_HEAD(swapcache_wq);
+
 /*
  * We enter with non-exclusive mmap_sem (to exclude vma changes,
  * but allow concurrent faults), and pte mapped but not yet locked.
@@ -2901,9 +2903,11 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
 {
 	struct vm_area_struct *vma = vmf->vma;
 	struct page *page = NULL, *swapcache;
+	struct swap_info_struct *si = NULL;
+	bool need_clear_cache = false;
+	DECLARE_WAITQUEUE(wait, current);
 	struct mem_cgroup *memcg;
 	swp_entry_t entry;
-	struct swap_info_struct *si;
 	bool skip_swapcache = false;
 	pte_t pte;
 	int locked;
@@ -2955,6 +2959,26 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
 
 	if (!page) {
 		if (skip_swapcache) {
+			/*
+			 * Prevent parallel swapin from proceeding with
+			 * the cache flag. Otherwise, another thread may
+			 * finish swapin first, free the entry, and swapout
+			 * reusing the same entry. It's undetectable as
+			 * pte_same() returns true due to entry reuse.
+			 */
+			if (swapcache_prepare(entry)) {
+				/*
+				 * Relax a bit to prevent rapid
+				 * repeated page faults.
+				 */
+				add_wait_queue(&swapcache_wq, &wait);
+				schedule_timeout_uninterruptible(1);
+				remove_wait_queue(&swapcache_wq, &wait);
+				delayacct_clear_flag(DELAYACCT_PF_SWAPIN);
+				goto out;
+			}
+			need_clear_cache = true;
+
 			page = alloc_page_vma(GFP_HIGHUSER_MOVABLE | __GFP_CMA,
 					      vma, vmf->address);
 			if (page) {
@@ -3110,6 +3134,12 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
 unlock:
 	pte_unmap_unlock(vmf->pte, vmf->ptl);
 out:
+	/* Clear the swap cache pin for direct swapin after PTL unlock */
+	if (need_clear_cache) {
+		swapcache_clear(si, entry);
+		if (waitqueue_active(&swapcache_wq))
+			wake_up(&swapcache_wq);
+	}
 	return ret;
 out_nomap:
 	mem_cgroup_cancel_charge(page, memcg, false);
@@ -3121,6 +3151,11 @@ out_release:
 	if (page != swapcache && swapcache) {
 		unlock_page(swapcache);
 		put_page(swapcache);
+	}
+	if (need_clear_cache) {
+		swapcache_clear(si, entry);
+		if (waitqueue_active(&swapcache_wq))
+			wake_up(&swapcache_wq);
 	}
 	return ret;
 }

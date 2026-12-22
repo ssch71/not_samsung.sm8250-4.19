@@ -220,6 +220,15 @@ dst_metric_locked(const struct dst_entry *dst, int metric)
 	return dst_metric(dst, RTAX_LOCK) & (1 << metric);
 }
 
+/* dst_dev_put() can change dst->dev at any time, and the old device only stays
+ * around for an RCU grace period after that.  Read it once, under
+ * rcu_read_lock().
+ */
+static inline struct net_device *dst_dev_rcu(const struct dst_entry *dst)
+{
+	return READ_ONCE(dst->dev);
+}
+
 static inline void dst_hold(struct dst_entry *dst)
 {
 	/*

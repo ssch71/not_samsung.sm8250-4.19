@@ -534,7 +534,7 @@ struct skb_shared_info {
  * Holding a reference to the payload part means that the user does not
  * care about modifications to the header part of skb->data.
  */
-#define SKB_DATAREF_SHIFT 16
+#define SKB_DATAREF_SHIFT 30
 #define SKB_DATAREF_MASK ((1 << SKB_DATAREF_SHIFT) - 1)
 
 
@@ -2924,6 +2924,18 @@ static inline void skb_frag_ref(struct sk_buff *skb, int f)
 }
 
 /**
+ * skb_frag_try_ref - try to take a reference on a paged fragment of an skb.
+ * @skb: the buffer
+ * @f: the fragment offset.
+ *
+ * Like skb_frag_ref(), but refuses a page whose refcount is at its limit.
+ */
+static inline bool __must_check skb_frag_try_ref(struct sk_buff *skb, int f)
+{
+	return try_get_page(skb_frag_page(&skb_shinfo(skb)->frags[f]));
+}
+
+/**
  * __skb_frag_unref - release a reference on a paged fragment.
  * @frag: the paged fragment
  *
@@ -2944,6 +2956,26 @@ static inline void __skb_frag_unref(skb_frag_t *frag)
 static inline void skb_frag_unref(struct sk_buff *skb, int f)
 {
 	__skb_frag_unref(&skb_shinfo(skb)->frags[f]);
+}
+
+/**
+ * skb_frags_try_ref - try to take references on all paged fragments
+ * @skb: the buffer
+ *
+ * On failure the references taken so far are dropped.
+ */
+static inline bool __must_check skb_frags_try_ref(struct sk_buff *skb)
+{
+	int i;
+
+	for (i = 0; i < skb_shinfo(skb)->nr_frags; i++) {
+		if (unlikely(!skb_frag_try_ref(skb, i))) {
+			while (i--)
+				skb_frag_unref(skb, i);
+			return false;
+		}
+	}
+	return true;
 }
 
 /**
@@ -4180,9 +4212,17 @@ struct skb_gso_cb {
 	int	encap_level;
 	__wsum	csum;
 	__u16	csum_start;
+	/* Number of IPv4/IPv6 GSO handler entries for this packet. */
+	u8	recursion_counter;
 };
 #define SKB_SGO_CB_OFFSET	32
 #define SKB_GSO_CB(skb) ((struct skb_gso_cb *)((skb)->cb + SKB_SGO_CB_OFFSET))
+
+static inline bool gso_recursion_inc_test(struct sk_buff *skb,
+					  unsigned int limit)
+{
+	return ++SKB_GSO_CB(skb)->recursion_counter > limit;
+}
 
 static inline int skb_tnl_header_len(const struct sk_buff *inner_skb)
 {

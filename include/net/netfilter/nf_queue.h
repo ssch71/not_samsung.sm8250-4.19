@@ -11,10 +11,14 @@ struct nf_queue_entry {
 	struct list_head	list;
 	struct sk_buff		*skb;
 	struct net_device	*skb_dev;
+#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+	struct net_device	*bridge_dev;
+#endif
 	unsigned int		id;
 	unsigned int		hook_index;	/* index in hook_entries->hook[] */
 
 	struct nf_hook_state	state;
+	bool			in_nf_duplicate;
 	u16			size; /* sizeof(entry) + saved route keys */
 
 	/* extra space to store route keys */

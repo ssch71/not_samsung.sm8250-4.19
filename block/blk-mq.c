@@ -21,6 +21,7 @@
 #include <linux/cache.h>
 #include <linux/sched/sysctl.h>
 #include <linux/sched/topology.h>
+#include <linux/sched/mm.h>
 #include <linux/sched/signal.h>
 #include <linux/delay.h>
 #include <linux/crash_dump.h>
@@ -3136,11 +3137,17 @@ int blk_mq_update_nr_requests(struct request_queue *q, unsigned int nr)
 {
 	struct blk_mq_tag_set *set = q->tag_set;
 	struct blk_mq_hw_ctx *hctx;
+	unsigned int noio_flag;
 	int i, ret;
 
 	if (!set)
 		return -EINVAL;
 
+	/*
+	 * Growing the tags allocates memory while the queue is frozen. Don't
+	 * let reclaim issue I/O that would wait for this queue.
+	 */
+	noio_flag = memalloc_noio_save();
 	blk_mq_freeze_queue(q);
 	blk_mq_quiesce_queue(q);
 
@@ -3170,6 +3177,7 @@ int blk_mq_update_nr_requests(struct request_queue *q, unsigned int nr)
 
 	blk_mq_unquiesce_queue(q);
 	blk_mq_unfreeze_queue(q);
+	memalloc_noio_restore(noio_flag);
 
 	return ret;
 }

@@ -604,7 +604,6 @@ out:
 	pkt_len = clamp_t(int, pkt_len, 1, QDISC_PKT_LEN_MAX);
 	qdisc_skb_cb(skb)->pkt_len = pkt_len;
 }
-EXPORT_SYMBOL(__qdisc_calculate_pkt_len);
 
 static enum hrtimer_restart qdisc_watchdog(struct hrtimer *timer)
 {
@@ -958,6 +957,9 @@ static int qdisc_graft(struct net_device *dev, struct Qdisc *parent,
 	if (parent == NULL) {
 		unsigned int i, num_q, ingress;
 
+		if (new)
+			new->depth = 0;
+
 		ingress = 0;
 		num_q = dev->num_tx_queues;
 		if ((q && q->flags & TCQ_F_INGRESS) ||
@@ -1023,8 +1025,18 @@ skip:
 				if (new && new->ops == &noqueue_qdisc_ops) {
 					NL_SET_ERR_MSG(extack, "Cannot assign noqueue to a class");
 					err = -EINVAL;
+				} else if (new &&
+					   !(parent->flags & TCQ_F_MQROOT) &&
+					   rcu_access_pointer(new->stab)) {
+					NL_SET_ERR_MSG(extack, "STAB not supported on a non root");
+					err = -EINVAL;
+				} else if (new && parent->depth >= 7) {
+					NL_SET_ERR_MSG(extack, "Qdisc hierarchy is too deep");
+					err = -E2BIG;
 				} else {
 					err = cops->graft(parent, cl, new, &old, extack);
+					if (!err && new)
+						new->depth = parent->depth + 1;
 				}
 			} else {
 				NL_SET_ERR_MSG(extack, "Specified class not found");
@@ -1226,7 +1238,7 @@ err_out5:
 		ops->destroy(sch);
 err_out3:
 	dev_put(dev);
-	qdisc_free(sch);
+	qdisc_free_rcu(sch);
 err_out2:
 	module_put(ops->owner);
 err_out:
@@ -1381,6 +1393,8 @@ static int tc_get_qdisc(struct sk_buff *skb, struct nlmsghdr *n,
 					return -ENOENT;
 				}
 				q = qdisc_leaf(p, clid, extack);
+				if (IS_ERR(q))
+					return PTR_ERR(q);
 			} else if (dev_ingress_queue(dev)) {
 				q = dev_ingress_queue(dev)->qdisc_sleeping;
 			}

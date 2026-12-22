@@ -110,6 +110,8 @@
 		A64_VARIANT(sf), AARCH64_INSN_ADSB_##type)
 /* Rd = Rn OP imm12 */
 #define A64_ADD_I(sf, Rd, Rn, imm12) A64_ADDSUB_IMM(sf, Rd, Rn, imm12, ADD)
+#define A64_SUBS_I(sf, Rd, Rn, imm12) \
+	A64_ADDSUB_IMM(sf, Rd, Rn, imm12, SUB_SETFLAGS)
 #define A64_SUB_I(sf, Rd, Rn, imm12) A64_ADDSUB_IMM(sf, Rd, Rn, imm12, SUB)
 #define A64_ADDS_I(sf, Rd, Rn, imm12) \
 	A64_ADDSUB_IMM(sf, Rd, Rn, imm12, ADD_SETFLAGS)
@@ -229,5 +231,11 @@
 #define A64_BTI_C  A64_HINT(AARCH64_INSN_HINT_BTIC)
 #define A64_BTI_J  A64_HINT(AARCH64_INSN_HINT_BTIJ)
 #define A64_BTI_JC A64_HINT(AARCH64_INSN_HINT_BTIJC)
+
+/* Barriers and conduits, no operands */
+#define A64_DSB_ISH	0xd5033b9f
+#define A64_ISB		0xd5033fdf
+#define A64_HVC		0xd4000002
+#define A64_SMC		0xd4000003
 
 #endif /* _BPF_JIT_H */

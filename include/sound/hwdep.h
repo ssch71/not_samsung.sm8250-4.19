@@ -71,6 +71,7 @@ struct snd_hwdep {
 	struct device dev;
 
 	struct mutex open_mutex;
+	struct mutex dsp_mutex;		/* serializes DSP load requests */
 	int used;			/* reference counter */
 	unsigned int dsp_loaded;	/* bit fields of loaded dsp indices */
 	unsigned int exclusive:1;	/* exclusive access mode */

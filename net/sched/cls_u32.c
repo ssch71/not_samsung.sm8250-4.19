@@ -756,7 +756,7 @@ static u32 gen_new_kid(struct tc_u_hnode *ht, u32 htid, int *err)
 
 	*err = 0;
 
-	if (idr_alloc_u32(&ht->handle_idr, NULL, &index, max, GFP_KERNEL)) {
+	if (idr_alloc_u32(&ht->handle_idr, NULL, &index, max, GFP_KERNEL_ACCOUNT)) {
 		index = htid + 1;
 		*err = idr_alloc_u32(&ht->handle_idr, NULL, &index, max,
 				     GFP_KERNEL);
@@ -1164,7 +1164,7 @@ static int u32_change(struct net *net, struct sk_buff *in_skb,
 		goto erridr;
 	}
 
-	n = kzalloc(offsetof(typeof(*n), sel) + sel_size, GFP_KERNEL);
+	n = kzalloc(offsetof(typeof(*n), sel) + sel_size, GFP_KERNEL_ACCOUNT);
 
 	if (n == NULL) {
 		err = -ENOBUFS;

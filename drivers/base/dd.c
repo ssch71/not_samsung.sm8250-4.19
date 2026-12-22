@@ -74,7 +74,7 @@ static void deferred_probe_work_func(struct work_struct *work)
 	/*
 	 * This block processes every device in the deferred 'active' list.
 	 * Each device is removed from the active list and passed to
-	 * bus_probe_device() to re-attempt the probe.  The loop continues
+	 * bus_probe_device_deferred() to re-attempt the probe.  The loop continues
 	 * until every device in the active list is removed and retried.
 	 *
 	 * Note: Once the device is removed from the list and the mutex is
@@ -107,7 +107,7 @@ static void deferred_probe_work_func(struct work_struct *work)
 		device_pm_move_to_tail(dev);
 
 		dev_dbg(dev, "Retrying from deferred list\n");
-		bus_probe_device(dev);
+		bus_probe_device_deferred(dev);
 		mutex_lock(&deferred_probe_mutex);
 
 		put_device(dev);
@@ -509,7 +509,7 @@ static int really_probe(struct device *dev, struct device_driver *drv)
 	}
 
 re_probe:
-	dev->driver = drv;
+	WRITE_ONCE(dev->driver, drv);
 
 	/* If using pinctrl, bind pins now before probing */
 	ret = pinctrl_bind_pins(dev);
@@ -552,7 +552,7 @@ re_probe:
 
 		devres_release_all(dev);
 		driver_sysfs_remove(dev);
-		dev->driver = NULL;
+		WRITE_ONCE(dev->driver, NULL);
 		dev_set_drvdata(dev, NULL);
 		if (dev->pm_domain && dev->pm_domain->dismiss)
 			dev->pm_domain->dismiss(dev);
@@ -581,7 +581,7 @@ pinctrl_bind_failed:
 	devres_release_all(dev);
 	dma_deconfigure(dev);
 	driver_sysfs_remove(dev);
-	dev->driver = NULL;
+	WRITE_ONCE(dev->driver, NULL);
 	dev_set_drvdata(dev, NULL);
 	if (dev->pm_domain && dev->pm_domain->dismiss)
 		dev->pm_domain->dismiss(dev);
@@ -841,7 +841,7 @@ static int __device_attach(struct device *dev, bool allow_async)
 		if (ret == 0)
 			ret = 1;
 		else {
-			dev->driver = NULL;
+			WRITE_ONCE(dev->driver, NULL);
 			ret = 0;
 		}
 	} else {
@@ -940,13 +940,13 @@ static int __driver_attach(struct device *dev, void *data)
 		return 0;
 	} /* ret > 0 means positive match */
 
-	if (dev->parent && dev->bus->need_parent_lock)
+	if (dev->type && dev->type->need_parent_lock && dev->parent)
 		device_lock(dev->parent);
 	device_lock(dev);
 	if (!dev->p->dead && !dev->driver)
 		driver_probe_device(drv, dev);
 	device_unlock(dev);
-	if (dev->parent && dev->bus->need_parent_lock)
+	if (dev->type && dev->type->need_parent_lock && dev->parent)
 		device_unlock(dev->parent);
 
 	return 0;
@@ -981,11 +981,11 @@ static void __device_release_driver(struct device *dev, struct device *parent)
 
 		while (device_links_busy(dev)) {
 			device_unlock(dev);
-			if (parent && dev->bus->need_parent_lock)
+			if (dev->type && dev->type->need_parent_lock && parent)
 				device_unlock(parent);
 
 			device_links_unbind_consumers(dev);
-			if (parent && dev->bus->need_parent_lock)
+			if (dev->type && dev->type->need_parent_lock && parent)
 				device_lock(parent);
 
 			device_lock(dev);
@@ -1018,7 +1018,7 @@ static void __device_release_driver(struct device *dev, struct device *parent)
 
 		devres_release_all(dev);
 		dma_deconfigure(dev);
-		dev->driver = NULL;
+		WRITE_ONCE(dev->driver, NULL);
 		dev_set_drvdata(dev, NULL);
 		if (dev->pm_domain && dev->pm_domain->dismiss)
 			dev->pm_domain->dismiss(dev);
@@ -1042,7 +1042,7 @@ void device_release_driver_internal(struct device *dev,
 				    struct device_driver *drv,
 				    struct device *parent)
 {
-	if (parent && dev->bus->need_parent_lock)
+	if (dev->type && dev->type->need_parent_lock && parent)
 		device_lock(parent);
 
 	device_lock(dev);
@@ -1050,7 +1050,7 @@ void device_release_driver_internal(struct device *dev,
 		__device_release_driver(dev, parent);
 
 	device_unlock(dev);
-	if (parent && dev->bus->need_parent_lock)
+	if (dev->type && dev->type->need_parent_lock && parent)
 		device_unlock(parent);
 }
 

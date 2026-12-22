@@ -328,6 +328,7 @@ struct tty_struct {
 	struct fasync_struct *fasync;
 	wait_queue_head_t write_wait;
 	wait_queue_head_t read_wait;
+	wait_queue_head_t break_wait;
 	struct work_struct hangup_work;
 #if defined(CONFIG_TTY_FLUSH_LOCAL_ECHO)
 	int delayed_work;

@@ -467,4 +467,13 @@ ip6addrptr(const struct sk_buff *skb, bool src, struct in6_addr *addr)
 #define IPSET_CONCAT(a, b)		a##b
 #define IPSET_TOKEN(a, b)		IPSET_CONCAT(a, b)
 
+/* For the hash types. Pairs with the barrier before set_bit() on the add path: the lockless
+ * readers must not see the bit before the element it stands for.
+ */
+static inline bool ahash_used_acquire(unsigned int nr, const unsigned long *used)
+{
+	return 1UL & (smp_load_acquire(&used[BIT_WORD(nr)]) >>
+		      (nr & (BITS_PER_LONG - 1)));
+}
+
 #endif /*_IP_SET_H */

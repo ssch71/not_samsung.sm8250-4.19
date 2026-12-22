@@ -1379,6 +1379,13 @@ static void kvm_setup_bhb_slot(const char *hyp_vecs_start)
 static void kvm_setup_bhb_slot(const char *hyp_vecs_start) { };
 #endif
 
+static bool spectre_bhb_fw_mitigated;
+
+bool is_spectre_bhb_fw_mitigated(void)
+{
+	return spectre_bhb_fw_mitigated;
+}
+
 void spectre_bhb_enable_mitigation(const struct arm64_cpu_capabilities *entry)
 {
 	enum mitigation_state fw_state, state = SPECTRE_VULNERABLE;
@@ -1433,6 +1440,7 @@ void spectre_bhb_enable_mitigation(const struct arm64_cpu_capabilities *entry)
 			 * removed.
 			 */
 			__this_cpu_write(bp_hardening_data.fn, NULL);
+			spectre_bhb_fw_mitigated = true;
 
 			state = SPECTRE_MITIGATED;
 		}

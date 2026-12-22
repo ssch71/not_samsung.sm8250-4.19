@@ -64,10 +64,14 @@ static void check_element(mempool_t *pool, void *element)
 	/* Mempools backed by page allocator */
 	if (pool->free == mempool_free_pages) {
 		int order = (int)(long)pool->pool_data;
-		void *addr = kmap_atomic((struct page *)element);
+		int i;
 
-		__check_element(pool, addr, 1UL << (PAGE_SHIFT + order));
-		kunmap_atomic(addr);
+		for (i = 0; i < (1 << order); i++) {
+			void *addr = kmap_atomic((struct page *)element + i);
+
+			__check_element(pool, addr, PAGE_SIZE);
+			kunmap_atomic(addr);
+		}
 	}
 }
 
@@ -88,10 +92,14 @@ static void poison_element(mempool_t *pool, void *element)
 	/* Mempools backed by page allocator */
 	if (pool->alloc == mempool_alloc_pages) {
 		int order = (int)(long)pool->pool_data;
-		void *addr = kmap_atomic((struct page *)element);
+		int i;
 
-		__poison_element(addr, 1UL << (PAGE_SHIFT + order));
-		kunmap_atomic(addr);
+		for (i = 0; i < (1 << order); i++) {
+			void *addr = kmap_atomic((struct page *)element + i);
+
+			__poison_element(addr, PAGE_SIZE);
+			kunmap_atomic(addr);
+		}
 	}
 }
 #else /* CONFIG_DEBUG_SLAB || CONFIG_SLUB_DEBUG_ON */

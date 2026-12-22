@@ -640,8 +640,12 @@ static int selinux_set_mnt_opts(struct super_block *sb,
 	 * will be used for both mounts)
 	 */
 	if ((sbsec->flags & SE_SBINITIALIZED) && (sb->s_type->fs_flags & FS_BINARY_MOUNTDATA)
-	    && !opts)
+	    && !opts) {
+		if ((kern_flags & SECURITY_LSM_NATIVE_LABELS) &&
+		    sbsec->behavior == SECURITY_FS_USE_NATIVE)
+			*set_kern_flags |= SECURITY_LSM_NATIVE_LABELS;
 		goto out;
+	}
 
 	root_isec = backing_inode_security_novalidate(root);
 
@@ -4817,7 +4821,24 @@ static int selinux_socket_accept(struct socket *sock, struct socket *newsock)
 static int selinux_socket_sendmsg(struct socket *sock, struct msghdr *msg,
 				  int size)
 {
-	return sock_has_perm(sock->sk, SOCKET__WRITE);
+	struct sock *sk = sock->sk;
+	int rc;
+
+	rc = sock_has_perm(sk, SOCKET__WRITE);
+	if (rc)
+		return rc;
+
+	/* MSG_FASTOPEN connects without going through connect(). A name too
+	 * short to hold a family is rejected by __inet_stream_connect().
+	 */
+	if (msg->msg_name && (msg->msg_flags & MSG_FASTOPEN) &&
+	    msg->msg_namelen >= (int)sizeof(sa_family_t) &&
+	    (sk->sk_family == AF_INET || sk->sk_family == AF_INET6) &&
+	    sk->sk_type == SOCK_STREAM && sk->sk_protocol == IPPROTO_TCP)
+		return selinux_socket_connect(sock, msg->msg_name,
+					      msg->msg_namelen);
+
+	return 0;
 }
 
 static int selinux_socket_recvmsg(struct socket *sock, struct msghdr *msg,

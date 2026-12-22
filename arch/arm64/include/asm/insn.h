@@ -83,6 +83,7 @@ enum aarch64_insn_hint_cr_op {
 	AARCH64_INSN_HINT_BTIC  = 0x22 << 5,
 	AARCH64_INSN_HINT_BTIJ  = 0x24 << 5,
 	AARCH64_INSN_HINT_BTIJC = 0x26 << 5,
+	AARCH64_INSN_HINT_CLEARBHB = 0x16 << 5,
 };
 
 enum aarch64_insn_imm_type {

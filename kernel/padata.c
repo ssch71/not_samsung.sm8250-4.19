@@ -35,7 +35,6 @@
 
 #define MAX_OBJ_NUM 1000
 
-static void padata_free_pd(struct parallel_data *pd);
 
 static int padata_index_to_cpu(struct parallel_data *pd, int cpu_index)
 {
@@ -201,6 +200,21 @@ out:
 	return padata;
 }
 
+static void padata_free_pd(struct parallel_data *pd)
+{
+	free_cpumask_var(pd->cpumask.pcpu);
+	free_cpumask_var(pd->cpumask.cbcpu);
+	free_percpu(pd->pqueue);
+	free_percpu(pd->squeue);
+	kfree(pd);
+}
+
+static void padata_put_pd(struct parallel_data *pd)
+{
+	if (atomic_dec_and_test(&pd->refcnt))
+		padata_free_pd(pd);
+}
+
 static void padata_reorder(struct parallel_data *pd)
 {
 	int cb_cpu;
@@ -266,8 +280,12 @@ static void padata_reorder(struct parallel_data *pd)
 	smp_mb();
 
 	next_queue = per_cpu_ptr(pd->pqueue, pd->cpu);
-	if (!list_empty(&next_queue->reorder.list))
-		queue_work(pinst->wq, &pd->reorder_work);
+	if (!list_empty(&next_queue->reorder.list)) {
+		/* The work must not outlive pd, drop this ref when it is done. */
+		atomic_inc(&pd->refcnt);
+		if (!queue_work(pinst->wq, &pd->reorder_work))
+			padata_put_pd(pd);
+	}
 }
 
 static void invoke_padata_reorder(struct work_struct *work)
@@ -278,6 +296,7 @@ static void invoke_padata_reorder(struct work_struct *work)
 	pd = container_of(work, struct parallel_data, reorder_work);
 	padata_reorder(pd);
 	local_bh_enable();
+	padata_put_pd(pd);
 }
 
 static void padata_serial_worker(struct work_struct *serial_work)
@@ -328,6 +347,13 @@ void padata_do_serial(struct padata_priv *padata)
 	struct padata_parallel_queue *pqueue = per_cpu_ptr(pd->pqueue,
 							   padata->cpu);
 
+	/*
+	 * Once the object is on the reorder list, another cpu can finish it and
+	 * drop its reference to pd, which can be the last one.  Hold another one
+	 * while this function still uses pd.
+	 */
+	atomic_inc(&pd->refcnt);
+
 	spin_lock(&pqueue->reorder.lock);
 	list_add_tail(&padata->list, &pqueue->reorder.list);
 	atomic_inc(&pd->reorder_objects);
@@ -341,6 +367,7 @@ void padata_do_serial(struct padata_priv *padata)
 	smp_mb__after_atomic();
 
 	padata_reorder(pd);
+	padata_put_pd(pd);
 }
 EXPORT_SYMBOL(padata_do_serial);
 
@@ -447,15 +474,6 @@ err_free_pd:
 	kfree(pd);
 err:
 	return NULL;
-}
-
-static void padata_free_pd(struct parallel_data *pd)
-{
-	free_cpumask_var(pd->cpumask.pcpu);
-	free_cpumask_var(pd->cpumask.cbcpu);
-	free_percpu(pd->pqueue);
-	free_percpu(pd->squeue);
-	kfree(pd);
 }
 
 static void __padata_start(struct padata_instance *pinst)

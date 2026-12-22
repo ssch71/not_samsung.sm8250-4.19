@@ -66,6 +66,21 @@ void iptunnel_xmit(struct sock *sk, struct rtable *rt, struct sk_buff *skb,
 	struct iphdr *iph;
 	int err;
 
+	/* the recursion level is per cpu */
+	local_bh_disable();
+	if (dev_recursion_level() > IP_TUNNEL_RECURSION_LIMIT) {
+		net_crit_ratelimited("Dead loop on virtual device %s, fix it urgently!\n",
+				     dev ? dev->name : "tunnel");
+		if (dev)
+			dev->stats.tx_errors++;
+		ip_rt_put(rt);
+		kfree_skb(skb);
+		local_bh_enable();
+		return;
+	}
+
+	dev_xmit_recursion_inc();
+
 	skb_scrub_packet(skb, xnet);
 
 	skb_clear_hash_if_not_l4(skb);
@@ -95,6 +110,9 @@ void iptunnel_xmit(struct sock *sk, struct rtable *rt, struct sk_buff *skb,
 			pkt_len = 0;
 		iptunnel_xmit_stats(dev, pkt_len);
 	}
+
+	dev_xmit_recursion_dec();
+	local_bh_enable();
 }
 EXPORT_SYMBOL_GPL(iptunnel_xmit);
 

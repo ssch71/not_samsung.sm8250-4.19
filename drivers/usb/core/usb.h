@@ -45,6 +45,9 @@ extern bool usb_endpoint_is_blacklisted(struct usb_device *udev,
 		struct usb_endpoint_descriptor *epd);
 extern int usb_remove_device(struct usb_device *udev);
 
+extern int usb_control_msg_killable(struct usb_device *dev, unsigned int pipe,
+		__u8 request, __u8 requesttype, __u16 value, __u16 index,
+		void *data, __u16 size, int timeout);
 extern int usb_get_device_descriptor(struct usb_device *dev,
 		unsigned int size);
 extern int usb_set_isoch_delay(struct usb_device *dev);

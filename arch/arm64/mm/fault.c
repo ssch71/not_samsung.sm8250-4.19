@@ -149,6 +149,7 @@ static inline bool is_ttbr1_addr(unsigned long addr)
 void show_pte(unsigned long addr)
 {
 	struct mm_struct *mm;
+	unsigned long flags;
 	pgd_t *pgdp;
 	pgd_t pgd;
 
@@ -175,6 +176,9 @@ void show_pte(unsigned long addr)
 		 VA_BITS, mm->pgd);
 
 	sec_debug_store_pte((unsigned long)mm->pgd, 0);
+
+	/* keep the page tables from being freed under us */
+	local_irq_save(flags);
 
 	pgdp = pgd_offset(mm, addr);
 	pgd = READ_ONCE(*pgdp);
@@ -219,6 +223,7 @@ void show_pte(unsigned long addr)
 	} while(0);
 
 	pr_cont("\n");
+	local_irq_restore(flags);
 }
 
 /*

@@ -60,7 +60,10 @@ static ssize_t __name ## _write(struct file *file,			      \
 	if (enable == test_bit(__quirk, &hdev->quirks))			      \
 		return -EALREADY;					      \
 									      \
-	change_bit(__quirk, &hdev->quirks);				      \
+	if (enable)							      \
+		set_bit(__quirk, &hdev->quirks);			      \
+	else								      \
+		clear_bit(__quirk, &hdev->quirks);			      \
 									      \
 	return count;							      \
 }									      \
@@ -675,7 +678,10 @@ static ssize_t force_static_address_write(struct file *file,
 	if (enable == hci_dev_test_flag(hdev, HCI_FORCE_STATIC_ADDR))
 		return -EALREADY;
 
-	hci_dev_change_flag(hdev, HCI_FORCE_STATIC_ADDR);
+	if (enable)
+		hci_dev_set_flag(hdev, HCI_FORCE_STATIC_ADDR);
+	else
+		hci_dev_clear_flag(hdev, HCI_FORCE_STATIC_ADDR);
 
 	return count;
 }

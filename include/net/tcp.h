@@ -1451,6 +1451,11 @@ static inline bool tcp_rmem_pressure(const struct sock *sk)
 	return atomic_read(&sk->sk_rmem_alloc) > threshold;
 }
 
+static inline u32 tcp_dst_advmss(const struct dst_entry *dst)
+{
+	return max_t(u32, dst_metric_advmss(dst), TCP_MIN_MSS);
+}
+
 extern void tcp_openreq_init_rwin(struct request_sock *req,
 				  const struct sock *sk_listener,
 				  const struct dst_entry *dst);
@@ -1543,6 +1548,8 @@ static inline bool tcp_paws_reject(const struct tcp_options_received *rx_opt,
 
 bool tcp_oow_rate_limited(struct net *net, const struct sk_buff *skb,
 			  int mib_idx, u32 *last_oow_ack_time);
+void tcp_reqsk_send_challenge_ack(struct sock *sk, struct sk_buff *skb,
+				  struct request_sock *req);
 
 static inline void tcp_mib_init(struct net *net)
 {
@@ -2326,6 +2333,13 @@ static inline int tcp_call_bpf_3arg(struct sock *sk, int op, u32 arg1, u32 arg2,
 }
 
 #endif
+
+static inline void tcp_clear_sock_ops_cb_flags(struct sock *sk)
+{
+#ifdef CONFIG_BPF
+	tcp_sk(sk)->bpf_sock_ops_cb_flags = 0;
+#endif
+}
 
 static inline u32 tcp_timeout_init(struct sock *sk)
 {

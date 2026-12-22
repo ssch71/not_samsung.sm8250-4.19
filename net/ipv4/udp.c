@@ -236,6 +236,20 @@ static int udp_reuseport_add_sock(struct sock *sk, struct udp_hslot *hslot)
 	return reuseport_alloc(sk, inet_rcv_saddr_any(sk));
 }
 
+static bool udp_use_hash2_on_bind(const struct sock *sk)
+{
+#if IS_ENABLED(CONFIG_IPV6)
+	if (sk->sk_family == AF_INET6) {
+		if (ipv6_addr_any(&sk->sk_v6_rcv_saddr))
+			return false;
+
+		if (!ipv6_addr_v4mapped(&sk->sk_v6_rcv_saddr))
+			return true;
+	}
+#endif
+	return sk->sk_rcv_saddr != htonl(INADDR_ANY);
+}
+
 /**
  *  udp_lib_get_port  -  UDP/-Lite port lookup for IPv4 and IPv6
  *
@@ -300,7 +314,7 @@ int udp_lib_get_port(struct sock *sk, unsigned short snum,
 		    !sysctl_reserved_port_bind)
 			goto fail_unlock;
 
-		if (hslot->count > 10) {
+		if (udp_use_hash2_on_bind(sk) && hslot->count > 10) {
 			int exist;
 			unsigned int slot2 = udp_sk(sk)->udp_portaddr_hash ^ snum;
 
@@ -517,7 +531,7 @@ struct sock *__udp4_lib_lookup(struct net *net, __be32 saddr,
 			slot2 = hash2 & udptable->mask;
 			/* avoid searching the same slot again. */
 			if (unlikely(slot2 == old_slot2))
-				return result;
+				goto begin;
 
 			hslot2 = &udptable->hash2[slot2];
 			if (hslot->count < hslot2->count)
@@ -529,7 +543,13 @@ struct sock *__udp4_lib_lookup(struct net *net, __be32 saddr,
 		}
 		if (unlikely(IS_ERR(result)))
 			return NULL;
-		return result;
+		if (result)
+			return result;
+		/*
+		 * connect() may have changed the receive address while the
+		 * socket is not rehashed yet. The primary hash only depends on
+		 * the port, so look there before giving up.
+		 */
 	}
 begin:
 	result = NULL;
@@ -702,6 +722,15 @@ out:
 
 void udp_err(struct sk_buff *skb, u32 info)
 {
+	const int type = icmp_hdr(skb)->type;
+	const int code = icmp_hdr(skb)->code;
+	struct net *net = dev_net(skb->dev);
+
+	if (type == ICMP_DEST_UNREACH && code == ICMP_FRAG_NEEDED)
+		ipv4_update_pmtu(skb, net, info, 0, IPPROTO_UDP);
+	else if (type == ICMP_REDIRECT)
+		ipv4_redirect(skb, net, 0, IPPROTO_UDP);
+
 	__udp4_lib_err(skb, info, &udp_table);
 }
 
