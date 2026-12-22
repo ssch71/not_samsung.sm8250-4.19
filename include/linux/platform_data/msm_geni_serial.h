@@ -47,4 +47,5 @@ int vote_clock_on(struct uart_port *uport);
 int vote_clock_off(struct uart_port *uport);
 void msm_geni_serial_set_mctrl(struct uart_port *uport, unsigned int mctrl);
 unsigned int msm_geni_serial_tx_empty(struct uart_port *uport);
+void bluesleep_check_tx(const char *buf, unsigned int len);
 #endif

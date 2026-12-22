@@ -1182,6 +1182,10 @@ static int handle_rx_console(struct uart_port *uport,
 
 #endif /* (CONFIG_SERIAL_CORE_CONSOLE) || defined(CONFIG_CONSOLE_POLL)) */
 
+#if IS_BUILTIN(CONFIG_BT_BLUESLEEP)
+void bluesleep_check_tx(const char *buf, unsigned int len);
+#endif
+
 static int msm_geni_serial_prep_dma_tx(struct uart_port *uport)
 {
 	struct msm_geni_serial_port *msm_port = GET_DEV_PORT(uport);
@@ -1203,6 +1207,10 @@ static int msm_geni_serial_prep_dma_tx(struct uart_port *uport)
 
 	dump_ipc(msm_port->ipc_log_tx, "DMA Tx",
 		 (char *)&xmit->buf[xmit->tail], 0, xmit_size);
+#if IS_BUILTIN(CONFIG_BT_BLUESLEEP)
+	if (!uart_console(uport))
+		bluesleep_check_tx(&xmit->buf[xmit->tail], xmit_size);
+#endif
 	msm_geni_serial_setup_tx(uport, xmit_size);
 	ret = geni_se_tx_dma_prep(msm_port->wrapper_dev, uport->membase,
 			&xmit->buf[xmit->tail], xmit_size, &msm_port->tx_dma);

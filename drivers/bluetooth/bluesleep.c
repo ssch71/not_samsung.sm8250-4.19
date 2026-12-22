@@ -277,6 +277,26 @@ void bluesleep_sleep_wakeup(void)
 	}
 }
 
+/*
+ * The Broadcom Set_Sleepmode_Param command (0xfc27) tells the chip whether,
+ * and with which polarity, to use HOST_WAKE.  Remember what userspace sent.
+ */
+#define SLEEP_CMD_LEN	12
+static u8 sleep_cmd[SLEEP_CMD_LEN];
+static unsigned int sleep_cmd_count;
+
+/* called for all data that is sent to the chip, with the port lock held */
+void bluesleep_check_tx(const char *buf, unsigned int len)
+{
+	static const u8 hdr[] = { 0x01, 0x27, 0xfc, SLEEP_CMD_LEN };
+
+	if (len < sizeof(hdr) + SLEEP_CMD_LEN || memcmp(buf, hdr, sizeof(hdr)))
+		return;
+
+	memcpy(sleep_cmd, buf + sizeof(hdr), SLEEP_CMD_LEN);
+	sleep_cmd_count++;
+}
+
 static void bluesleep_queue_poll(void)
 {
 	unsigned int ms = READ_ONCE(poll_ms);
@@ -813,17 +833,18 @@ static ssize_t bluepower_write_proc_btwake(struct file *file, const char __user 
  */
 static ssize_t bluepower_read_proc_hostwake(struct file *file, char __user *userbuf, size_t bytes, loff_t *off)
 {
-	char buf[80];
+	char buf[160];
 	int len;
 
 	if (!bsi)
 		return -ENODEV;
 
 	len = scnprintf(buf, sizeof(buf),
-			"hostwake: %d asleep: %d\npolls: %u with data: %u\n",
+			"hostwake: %d asleep: %d\npolls: %u with data: %u\nsleep cmd: %u: %*ph\n",
 			gpio_get_value(bsi->host_wake),
 			test_bit(BT_ASLEEP, &flags),
-			READ_ONCE(poll_count), READ_ONCE(poll_hits));
+			READ_ONCE(poll_count), READ_ONCE(poll_hits),
+			READ_ONCE(sleep_cmd_count), SLEEP_CMD_LEN, sleep_cmd);
 
 	return simple_read_from_buffer(userbuf, bytes, off, buf, len);
 }
