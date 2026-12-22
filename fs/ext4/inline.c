@@ -1294,6 +1294,24 @@ static int ext4_convert_inline_data_nolock(handle_t *handle,
 	}
 
 	lock_buffer(data_bh);
+	if (!S_ISDIR(inode->i_mode) && !ext4_should_journal_data(inode)) {
+		/*
+		 * File data that is not journalled is written back through
+		 * the page cache.  If this block also went through jbd2 as
+		 * metadata, a later checkpoint or journal replay would put
+		 * the old contents back over newer data.  Write it out
+		 * directly, before the transaction that drops the inline
+		 * copy can commit, and leave a clean buffer behind.
+		 */
+		memset(data_bh->b_data, 0, inode->i_sb->s_blocksize);
+		memcpy(data_bh->b_data, buf, inline_size);
+		set_buffer_uptodate(data_bh);
+		unlock_buffer(data_bh);
+		mark_buffer_dirty(data_bh);
+		error = sync_dirty_buffer(data_bh);
+		goto out_restore;
+	}
+
 	error = ext4_journal_get_create_access(handle, data_bh);
 	if (error) {
 		unlock_buffer(data_bh);
