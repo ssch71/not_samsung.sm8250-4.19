@@ -1158,6 +1158,7 @@ int rndis_rm_hdr(struct gether *port,
 		struct rndis_packet_msg_type *hdr;
 		struct sk_buff          *skb2;
 		u32             msg_len, data_offset, data_len;
+		bool            last;
 
 		/* some rndis hosts send extra byte to avoid zlp, ignore it */
 		if (skb->len == 1) {
@@ -1177,8 +1178,9 @@ int rndis_rm_hdr(struct gether *port,
 		data_offset = le32_to_cpu(hdr->DataOffset);
 		data_len = le32_to_cpu(hdr->DataLength);
 
-		if (skb->len < msg_len ||
-				((data_offset + data_len + 8) > msg_len)) {
+		if (skb->len < msg_len || msg_len < sizeof(*hdr) ||
+				data_offset > msg_len - 8 ||
+				data_len > msg_len - 8 - data_offset) {
 			pr_err("invalid rndis message: %d/%d/%d/%d, len:%d\n",
 					le32_to_cpu(hdr->MessageType), msg_len,
 					data_offset, data_len, skb->len);
@@ -1193,9 +1195,10 @@ int rndis_rm_hdr(struct gether *port,
 			return -EINVAL;
 		}
 
+		last = msg_len == skb->len;
 		skb_pull(skb, data_offset + 8);
 
-		if (msg_len == skb->len) {
+		if (last) {
 			skb_trim(skb, data_len);
 			break;
 		}
@@ -1207,7 +1210,7 @@ int rndis_rm_hdr(struct gether *port,
 			return -ENOMEM;
 		}
 
-		skb_pull(skb, msg_len - sizeof(*hdr));
+		skb_pull(skb, msg_len - (data_offset + 8));
 		skb_trim(skb2, data_len);
 		skb_queue_tail(list, skb2);
 	}
