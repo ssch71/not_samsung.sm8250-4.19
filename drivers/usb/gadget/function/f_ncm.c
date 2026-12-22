@@ -1624,11 +1624,13 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
 
 fail:
 	kfree(f->os_desc_table);
+	f->os_desc_table = NULL;
 	f->os_desc_n = 0;
 
 	if (ncm->notify_req) {
 		kfree(ncm->notify_req->buf);
 		usb_ep_free_request(ncm->notify, ncm->notify_req);
+		ncm->notify_req = NULL;
 	}
 
 	if (net)
@@ -1763,6 +1765,7 @@ static void ncm_unbind(struct usb_configuration *c, struct usb_function *f)
 
 	kfree(ncm->notify_req->buf);
 	usb_ep_free_request(ncm->notify, ncm->notify_req);
+	ncm->notify_req = NULL;
 
 	if (--opts->bind_count == 0)
 		gether_detach_gadget(opts->net);
