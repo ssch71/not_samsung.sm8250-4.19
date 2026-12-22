@@ -2755,7 +2755,7 @@ void usb_composite_setup_continue(struct usb_composite_dev *cdev)
 			return;
 		}
 		spin_unlock_irqrestore(&cdev->lock, flags);
-		WARN(cdev, "%s: Unexpected call\n", __func__);
+		DBG(cdev, "%s: Ignoring obsolete call\n", __func__);
 		return;
 
 	} else if (--cdev->delayed_status == 0) {

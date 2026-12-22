@@ -245,7 +245,7 @@ out:									\
 		struct f_##_f_##_opts *opts = to_f_##_f_##_opts(item);	\
 		bool wceis;						\
 									\
-		if (opts->bound == false) {				\
+		if (!device_is_registered(&opts->net->dev)) {		\
 			pr_err("Gadget function do not bind yet.\n");	\
 			return -ENODEV;					\
 		}							\
@@ -263,7 +263,7 @@ out:									\
 		bool wceis;						\
 		int ret;						\
 									\
-		if (opts->bound == false) {				\
+		if (!device_is_registered(&opts->net->dev)) {		\
 			pr_err("Gadget function do not bind yet.\n");	\
 			return -ENODEV;					\
 		}							\
