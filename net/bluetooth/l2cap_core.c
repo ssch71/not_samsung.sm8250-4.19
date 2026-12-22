@@ -5446,8 +5446,10 @@ static int l2cap_le_connect_rsp(struct l2cap_conn *conn,
 	}
 
 	chan = l2cap_chan_hold_unless_zero(chan);
-	if (!chan)
-		return -EBADSLT;
+	if (!chan) {
+		err = -EBADSLT;
+		goto unlock;
+	}
 
 	err = 0;
 
