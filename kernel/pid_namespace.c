@@ -22,6 +22,7 @@
 #include <linux/sched/task.h>
 #include <linux/sched/signal.h>
 #include <linux/idr.h>
+#include <linux/freezer.h>
 
 static DEFINE_MUTEX(pid_caches_mutex);
 static struct kmem_cache *pid_ns_cachep;
@@ -227,6 +228,8 @@ void zap_pid_ns_processes(struct pid_namespace *pid_ns)
 	 */
 	do {
 		clear_thread_flag(TIF_SIGPENDING);
+		/* the freezer's fake signal makes kernel_wait4() return */
+		try_to_freeze();
 		rc = kernel_wait4(-1, NULL, __WALL, NULL);
 	} while (rc != -ECHILD);
 
@@ -247,7 +250,7 @@ void zap_pid_ns_processes(struct pid_namespace *pid_ns)
 	 * if reparented.
 	 */
 	for (;;) {
-		set_current_state(TASK_INTERRUPTIBLE);
+		set_current_state(TASK_IDLE);
 		if (pid_ns->pid_allocated == init_pids)
 			break;
 		/*
@@ -266,7 +269,7 @@ void zap_pid_ns_processes(struct pid_namespace *pid_ns)
 		 * reaped at this point.
 		 */
 		exit_tasks_rcu_stop();
-		schedule();
+		freezable_schedule();
 		exit_tasks_rcu_start();
 	}
 	__set_current_state(TASK_RUNNING);

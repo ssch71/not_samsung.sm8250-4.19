@@ -2401,6 +2401,11 @@ static int fbcon_do_set_font(struct vc_data *vc, int w, int h,
 	int resize;
 	int cnt;
 	char *old_data = NULL;
+	u8 *prev_data = vc->vc_font.data;
+	int prev_userfont = p->userfont;
+	int prev_width = vc->vc_font.width;
+	int prev_height = vc->vc_font.height;
+	unsigned short prev_hi_font_mask = vc->vc_hi_font_mask;
 
 	resize = (w != vc->vc_font.width) || (h != vc->vc_font.height);
 	if (p->userfont)
@@ -2419,6 +2424,30 @@ static int fbcon_do_set_font(struct vc_data *vc, int w, int h,
 	else if (!vc->vc_hi_font_mask && cnt == 512)
 		set_vc_hi_font(vc, true);
 
+	/*
+	 * Select the console's blitting state and update the rotated font
+	 * buffer to match the new font, so that the rendering below does not
+	 * use a cache that was built for the old font.
+	 */
+	if (con_is_visible(vc)) {
+		set_blitting_type(vc, info);
+		if (ops->rotate_font) {
+			u8 *saved_fontdata = ops->fontdata;
+			int saved_cur_rotate = ops->cur_rotate;
+			int ret;
+
+			/* a new font can have the address of a freed one */
+			ops->fontdata = NULL;
+			ret = ops->rotate_font(info, vc);
+			if (ret) {
+				/* the old rotated buffer has not been touched */
+				ops->fontdata = saved_fontdata;
+				ops->cur_rotate = saved_cur_rotate;
+				goto err_out;
+			}
+		}
+	}
+
 	if (resize) {
 		int cols, rows;
 
@@ -2436,6 +2465,22 @@ static int fbcon_do_set_font(struct vc_data *vc, int w, int h,
 	if (old_data && (--REFCOUNT(old_data) == 0))
 		kfree(old_data - FONT_EXTRA_WORDS * sizeof(int));
 	return 0;
+
+err_out:
+	p->fontdata = prev_data;
+	vc->vc_font.data = prev_data;
+	if (userfont && (--REFCOUNT(data) == 0))
+		kfree(data - FONT_EXTRA_WORDS * sizeof(int));
+	p->userfont = prev_userfont;
+	vc->vc_font.width = prev_width;
+	vc->vc_font.height = prev_height;
+	if (prev_hi_font_mask && !vc->vc_hi_font_mask)
+		set_vc_hi_font(vc, true);
+	else if (!prev_hi_font_mask && vc->vc_hi_font_mask)
+		set_vc_hi_font(vc, false);
+	set_blitting_type(vc, info);
+
+	return -ENOMEM;
 }
 
 static int fbcon_copy_font(struct vc_data *vc, int con)
