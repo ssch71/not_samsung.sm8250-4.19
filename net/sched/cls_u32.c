@@ -368,10 +368,6 @@ static int u32_init(struct tcf_proto *tp)
 	unsigned int h;
 
 	tp_c = tc_u_common_find(tp);
-	if (root_ht->handle == 0) {
-		kfree(root_ht);
-		return -ENOMEM;
-	}
 
 	root_ht = kzalloc(sizeof(*root_ht), GFP_KERNEL);
 	if (root_ht == NULL)
@@ -379,7 +375,12 @@ static int u32_init(struct tcf_proto *tp)
 
 	root_ht->refcnt++;
 	root_ht->handle = tp_c ? gen_new_htid(tp_c, root_ht) : 0x80000000;
+	if (root_ht->handle == 0) {
+		kfree(root_ht);
+		return -ENOMEM;
+	}
 	root_ht->prio = tp->prio;
+
 	idr_init(&root_ht->handle_idr);
 
 	if (tp_c == NULL) {
