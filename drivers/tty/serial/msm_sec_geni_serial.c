@@ -26,6 +26,17 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/dma-mapping.h>
 
+/*
+ * CONFIG_MSM_BT_POWER selects the behaviour for QCA chips, which wake the host
+ * through the RX line: it leaves RFR ready while the port is suspended. A
+ * Broadcom chip then never raises BT_HOST_WAKE, it just sends, and the
+ * suspended port loses the data. The common config enables both, so ignore it
+ * here on devices with a Broadcom chip.
+ */
+#if defined(CONFIG_BT_BCM4361) && defined(CONFIG_MSM_BT_POWER)
+#undef CONFIG_MSM_BT_POWER
+#endif
+
 /* UART specific GENI registers */
 #define SE_UART_LOOPBACK_CFG		(0x22C)
 #define SE_UART_TX_TRANS_CFG		(0x25C)
