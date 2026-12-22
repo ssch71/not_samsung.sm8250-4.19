@@ -20,8 +20,8 @@ struct f_rndis_opts {
 	u32				vendor_id;
 	const char			*manufacturer;
 	struct net_device		*net;
-	bool				bound;
 	bool				borrowed_net;
+	int				bind_count;
 
 	struct config_group		*rndis_interf_group;
 	struct usb_os_desc		rndis_os_desc;
