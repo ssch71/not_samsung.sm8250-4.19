@@ -845,6 +845,27 @@ void ip_vs_nat_icmp_v6(struct sk_buff *skb, struct ip_vs_protocol *pp,
 }
 #endif
 
+#ifdef CONFIG_IP_VS_IPV6
+/* ICMPv6 messages have a pseudo-header in their checksum. Not needed for
+ * local clients or servers.
+ */
+static bool ip_vs_icmp_v6_csum_ok(struct sk_buff *skb, unsigned int offset)
+{
+	if (skb_csum_unnecessary(skb))
+		return true;
+	if (!skb->dev || skb->dev->flags & IFF_LOOPBACK)
+		return true;
+	return !nf_checksum(skb, NF_INET_LOCAL_IN, offset, IPPROTO_ICMPV6,
+			    AF_INET6);
+}
+#else
+static inline bool ip_vs_icmp_v6_csum_ok(struct sk_buff *skb,
+					 unsigned int offset)
+{
+	return true;
+}
+#endif
+
 /* Handle relevant response ICMP messages - forward to the right
  * destination host.
  */
@@ -861,7 +882,8 @@ static int handle_response_icmp(int af, struct sk_buff *skb,
 		goto ignore_cp;
 
 	/* Ensure the checksum is correct */
-	if (!skb_csum_unnecessary(skb) && ip_vs_checksum_complete(skb, ihl)) {
+	if (af == AF_INET6 ? !ip_vs_icmp_v6_csum_ok(skb, ihl) :
+	    (!skb_csum_unnecessary(skb) && ip_vs_checksum_complete(skb, ihl))) {
 		/* Failed checksum! */
 		IP_VS_DBG_BUF(1, "Forward ICMP: failed checksum from %s!\n",
 			      IP_VS_DBG_ADDR(af, snet));
@@ -1820,6 +1842,17 @@ static int ip_vs_in_icmp_v6(struct netns_ipvs *ipvs, struct sk_buff *skb,
 	if ((hooknum == NF_INET_LOCAL_OUT) &&
 	    (IP_VS_FWD_METHOD(cp) != IP_VS_CONN_F_MASQ)) {
 		verdict = NF_ACCEPT;
+		goto out;
+	}
+
+	verdict = NF_DROP;
+
+	/* Ensure the checksum is correct */
+	if (IP_VS_FWD_METHOD(cp) == IP_VS_CONN_F_MASQ &&
+	    !ip_vs_icmp_v6_csum_ok(skb, iph->len)) {
+		/* Failed checksum! */
+		IP_VS_DBG(1, "Incoming ICMPv6: failed checksum from %pI6c!\n",
+			  &iph->saddr);
 		goto out;
 	}
 
