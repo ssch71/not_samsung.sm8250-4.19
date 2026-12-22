@@ -24,6 +24,8 @@
 */
 
 #include <linux/module.h>       /* kernel module definitions */
+#include <linux/moduleparam.h>
+#include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -98,10 +100,12 @@ static const struct of_device_id bt_bluesleep_table[] = {
 /* work function */
 static void bluesleep_sleep_work(struct work_struct *work);
 static void bluesleep_uart_awake_work(struct work_struct *work);
+static void bluesleep_poll_work(struct work_struct *work);
 
 /* work queue */
 DECLARE_DELAYED_WORK(sleep_workqueue, bluesleep_sleep_work);
 DECLARE_DELAYED_WORK(uart_awake_workqueue, bluesleep_uart_awake_work);
+static DECLARE_DELAYED_WORK(poll_workqueue, bluesleep_poll_work);
 
 /* Macros for handling sleep work */
 #define bluesleep_rx_busy()     schedule_delayed_work(&sleep_workqueue, 0)
@@ -121,6 +125,27 @@ DECLARE_DELAYED_WORK(uart_awake_workqueue, bluesleep_uart_awake_work);
 #define BT_SUSPEND	0x10
 
 static bool bt_enabled;
+
+/*
+ * Some chips, or their firmware, hold back an event while the UART sleeps but
+ * never raise HOST_WAKE for it.  Open the UART for a moment now and then to
+ * fetch such events.  This stops for good once HOST_WAKE is seen to work, and
+ * does not run while the system is suspended.
+ */
+#define POLL_FAST_COUNT		60	/* polls before slowing down */
+#define POLL_SLOW_FACTOR	2
+#define POLL_WINDOW_STEPS	4	/* of about 5 ms each */
+
+/* time between two polls in ms, 0 turns polling off */
+static unsigned int poll_ms = 1000;
+module_param(poll_ms, uint, 0644);
+
+static unsigned int poll_idle_count;
+static bool host_wake_works;
+
+/* what the polling did, shown in /proc/bluetooth/sleep/hostwake */
+static unsigned int poll_count;
+static unsigned int poll_hits;
 
 static struct platform_device *bluesleep_uart_dev;
 static struct bluesleep_info *bsi;
@@ -252,6 +277,79 @@ void bluesleep_sleep_wakeup(void)
 	}
 }
 
+static void bluesleep_queue_poll(void)
+{
+	unsigned int ms = READ_ONCE(poll_ms);
+
+	if (!ms || host_wake_works)
+		return;
+
+	if (ms < 100)
+		ms = 100;
+	if (poll_idle_count >= POLL_FAST_COUNT)
+		ms *= POLL_SLOW_FACTOR;
+
+	/* freezable, so that it never runs in, or aborts, a system suspend */
+	mod_delayed_work(system_freezable_wq, &poll_workqueue,
+			 msecs_to_jiffies(ms));
+}
+
+/**
+ * Let the chip send what it held back while the UART was asleep.
+ */
+static void bluesleep_poll_work(struct work_struct *work)
+{
+	struct uart_port *uport;
+	unsigned int rx;
+	int i;
+
+	mutex_lock(&bluesleep_mutex);
+
+	uport = bsi->uport;
+	/* the next sleep starts the polling again */
+	if (!test_bit(BT_PROTO, &flags) || !test_bit(BT_ASLEEP, &flags) ||
+	    !uport || !uport->state || !uport->state->port.count ||
+	    !uport->state->port.tty)
+		goto out;
+
+	if (test_bit(BT_SUSPEND, &flags) ||
+	    bluesleep_get_uart_clock_count() > 0 || vote_clock_on(uport)) {
+		bluesleep_queue_poll();
+		goto out;
+	}
+
+	rx = READ_ONCE(uport->icount.rx);
+	if (bsi->has_ext_wake == 1)
+		gpio_set_value(bsi->ext_wake, 1);
+	msm_geni_serial_set_mctrl(uport, TIOCM_RTS);
+
+	for (i = 0; i < POLL_WINDOW_STEPS; i++) {
+		usleep_range(5000, 6000);
+		if (READ_ONCE(uport->icount.rx) != rx)
+			break;
+	}
+
+	poll_count++;
+	if (i < POLL_WINDOW_STEPS) {
+		/* more is likely to follow, so stay awake as after HOST_WAKE */
+		poll_hits++;
+		poll_idle_count = 0;
+		bluesleep_sleep_wakeup();
+		goto out;
+	}
+
+	msm_geni_serial_set_mctrl(uport, 0);
+	if (bsi->has_ext_wake == 1)
+		gpio_set_value(bsi->ext_wake, 0);
+	vote_clock_off(uport);
+
+	if (poll_idle_count < POLL_FAST_COUNT)
+		poll_idle_count++;
+	bluesleep_queue_poll();
+out:
+	mutex_unlock(&bluesleep_mutex);
+}
+
 static void bluesleep_tx_data_wakeup(void)
 {
 	if (test_bit(BT_ASLEEP, &flags)) {
@@ -343,6 +441,8 @@ static void bluesleep_sleep_work(struct work_struct *work)
 			* wakelock after 500 ms.
 			*/
 			wake_lock_timeout(&bsi->wake_lock, HZ / 2);
+
+			bluesleep_queue_poll();
 		} else {
 		BT_DBG("host can enter sleep but some tx remained.");
 
@@ -373,9 +473,11 @@ static void bluesleep_hostwake_task(unsigned long data)
 {
 	BT_DBG("hostwake line change");
 
-	if ((gpio_get_value(bsi->host_wake) == bsi->irq_polarity))
+	if ((gpio_get_value(bsi->host_wake) == bsi->irq_polarity)) {
+		if (test_bit(BT_ASLEEP, &flags))
+			host_wake_works = true;
 		bluesleep_rx_busy();
-	else
+	} else
 		bluesleep_rx_idle();
 }
 
@@ -391,6 +493,7 @@ static void bluesleep_outgoing_data(void)
 	mutex_lock(&bluesleep_mutex);
 	/* log data passing by */
 	set_bit(BT_TXDATA, &flags);
+	poll_idle_count = 0;
 
 	BT_DBG("%s", __func__);
 
@@ -457,6 +560,7 @@ static void bluesleep_abnormal_stop(void)
 	}
 
 	del_timer(&tx_timer);
+	cancel_delayed_work(&poll_workqueue);
 	clear_bit(BT_PROTO, &flags);
 
 	if (disable_irq_wake(bsi->host_wake_irq))
@@ -489,6 +593,7 @@ static void bluesleep_stop(void)
 	}
 	set_bit(BT_EXT_WAKE, &flags);
 	del_timer(&tx_timer);
+	cancel_delayed_work(&poll_workqueue);
 	clear_bit(BT_PROTO, &flags);
 
 	if (test_bit(BT_ASLEEP, &flags)) {
@@ -708,15 +813,17 @@ static ssize_t bluepower_write_proc_btwake(struct file *file, const char __user 
  */
 static ssize_t bluepower_read_proc_hostwake(struct file *file, char __user *userbuf, size_t bytes, loff_t *off)
 {
-	char buf[40];
+	char buf[80];
 	int len;
 
 	if (!bsi)
 		return -ENODEV;
 
-	len = scnprintf(buf, sizeof(buf), "hostwake: %d asleep: %d\n",
+	len = scnprintf(buf, sizeof(buf),
+			"hostwake: %d asleep: %d\npolls: %u with data: %u\n",
 			gpio_get_value(bsi->host_wake),
-			test_bit(BT_ASLEEP, &flags));
+			test_bit(BT_ASLEEP, &flags),
+			READ_ONCE(poll_count), READ_ONCE(poll_hits));
 
 	return simple_read_from_buffer(userbuf, bytes, off, buf, len);
 }
@@ -974,6 +1081,7 @@ free_bsi:
 
 static int bluesleep_remove(struct platform_device *pdev)
 {
+	cancel_delayed_work_sync(&poll_workqueue);
 	free_irq(bsi->host_wake_irq, NULL);
 	gpio_free(bsi->host_wake);
 	gpio_free(bsi->ext_wake);
