@@ -19,6 +19,7 @@ struct f_gether_opts {
 	struct usb_function_instance	func_inst;
 	struct net_device		*net;
 	bool				bound;
+	int				bind_count;
 
 	/*
 	 * Read/write access to configfs attributes is handled by configfs.
