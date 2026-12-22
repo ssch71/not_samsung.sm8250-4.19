@@ -708,7 +708,17 @@ static ssize_t bluepower_write_proc_btwake(struct file *file, const char __user 
  */
 static ssize_t bluepower_read_proc_hostwake(struct file *file, char __user *userbuf, size_t bytes, loff_t *off)
 {
-	return 0;
+	char buf[40];
+	int len;
+
+	if (!bsi)
+		return -ENODEV;
+
+	len = scnprintf(buf, sizeof(buf), "hostwake: %d asleep: %d\n",
+			gpio_get_value(bsi->host_wake),
+			test_bit(BT_ASLEEP, &flags));
+
+	return simple_read_from_buffer(userbuf, bytes, off, buf, len);
 }
 
 
