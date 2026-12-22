@@ -149,29 +149,13 @@ static void async_run_entry_fn(struct work_struct *work)
 	wake_up(&async_done);
 }
 
-static async_cookie_t __async_schedule(async_func_t func, void *data, struct async_domain *domain)
+static async_cookie_t __async_schedule_entry(async_func_t func, void *data,
+					     struct async_domain *domain,
+					     struct async_entry *entry)
 {
-	struct async_entry *entry;
-	unsigned long flags;
 	async_cookie_t newcookie;
+	unsigned long flags;
 
-	/* allow irq-off callers */
-	entry = kzalloc(sizeof(struct async_entry), GFP_ATOMIC);
-
-	/*
-	 * If we're out of memory or if there's too much work
-	 * pending already, we execute synchronously.
-	 */
-	if (!entry || atomic_read(&entry_count) > MAX_WORK) {
-		kfree(entry);
-		spin_lock_irqsave(&async_lock, flags);
-		newcookie = next_cookie++;
-		spin_unlock_irqrestore(&async_lock, flags);
-
-		/* low on memory.. run synchronously */
-		func(data, newcookie);
-		return newcookie;
-	}
 	INIT_LIST_HEAD(&entry->domain_list);
 	INIT_LIST_HEAD(&entry->global_list);
 	INIT_WORK(&entry->work, async_run_entry_fn);
@@ -197,6 +181,33 @@ static async_cookie_t __async_schedule(async_func_t func, void *data, struct asy
 	return newcookie;
 }
 
+static async_cookie_t __async_schedule(async_func_t func, void *data, struct async_domain *domain)
+{
+	struct async_entry *entry;
+	unsigned long flags;
+	async_cookie_t newcookie;
+
+	/* allow irq-off callers */
+	entry = kzalloc(sizeof(struct async_entry), GFP_ATOMIC);
+
+	/*
+	 * If we're out of memory or if there's too much work
+	 * pending already, we execute synchronously.
+	 */
+	if (!entry || atomic_read(&entry_count) > MAX_WORK) {
+		kfree(entry);
+		spin_lock_irqsave(&async_lock, flags);
+		newcookie = next_cookie++;
+		spin_unlock_irqrestore(&async_lock, flags);
+
+		/* low on memory.. run synchronously */
+		func(data, newcookie);
+		return newcookie;
+	}
+
+	return __async_schedule_entry(func, data, domain, entry);
+}
+
 /**
  * async_schedule - schedule a function for asynchronous execution
  * @func: function to execute asynchronously
@@ -210,6 +221,31 @@ async_cookie_t async_schedule(async_func_t func, void *data)
 	return __async_schedule(func, data, &async_dfl_domain);
 }
 EXPORT_SYMBOL_GPL(async_schedule);
+
+/**
+ * async_schedule_nocall - schedule a function, never calling it directly
+ * @func: function to execute asynchronously
+ * @data: data pointer to pass to the function
+ *
+ * Returns false, without calling @func, if the work can not be scheduled.
+ * Useful when the caller holds locks that @func takes.
+ */
+bool async_schedule_nocall(async_func_t func, void *data)
+{
+	struct async_entry *entry;
+
+	entry = kzalloc(sizeof(struct async_entry), GFP_KERNEL);
+
+	/* Give up if there is no memory or too much work. */
+	if (!entry || atomic_read(&entry_count) > MAX_WORK) {
+		kfree(entry);
+		return false;
+	}
+
+	__async_schedule_entry(func, data, &async_dfl_domain, entry);
+	return true;
+}
+EXPORT_SYMBOL_GPL(async_schedule_nocall);
 
 /**
  * async_schedule_domain - schedule a function for asynchronous execution within a certain domain

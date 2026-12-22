@@ -38,6 +38,7 @@ struct async_domain {
 				      .registered = 0 }
 
 extern async_cookie_t async_schedule(async_func_t func, void *data);
+extern bool async_schedule_nocall(async_func_t func, void *data);
 extern async_cookie_t async_schedule_domain(async_func_t func, void *data,
 					    struct async_domain *domain);
 void async_unregister_domain(struct async_domain *domain);
