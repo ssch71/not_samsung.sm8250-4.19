@@ -140,7 +140,9 @@ struct ccic_type {
 	uint64_t sub3:16;
 };
 
-static struct usblog_root_str usblog_root;
+static struct usblog_root_str usblog_root = {
+	.usblog_lock = __SPIN_LOCK_UNLOCKED(usblog_root.usblog_lock),
+};
 
 static const char *usbstate_string(enum usblog_state usbstate)
 {
@@ -1556,17 +1558,16 @@ EXPORT_SYMBOL(show_ccic_version);
 int register_usblog_proc(void)
 {
 	int ret = 0;
-	struct otg_notify *o_notify = get_otg_notify();
 
-	if (usblog_root.init) {
-		pr_err("%s already registered\n", __func__);
-		if (o_notify != NULL)
-			goto err;
+	/*
+	 * The first event registers this from whichever driver sees it, so more
+	 * than one can get here. Setting it up again would leak the buffers and
+	 * reset a lock that is in use.
+	 */
+	if (cmpxchg(&usblog_root.init, 0, 1)) {
+		pr_info("%s already registered\n", __func__);
+		return 0;
 	}
-
-	spin_lock_init(&usblog_root.usblog_lock);
-
-	usblog_root.init = 1;
 
 	proc_create("usblog", 0444, NULL, &usblog_proc_fops);
 
