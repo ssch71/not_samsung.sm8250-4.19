@@ -717,6 +717,7 @@ static int conn_gadget_open(struct inode *ip, struct file *fp)
 
 	if (!kref_get_unless_zero(&_conn_gadget_dev->kref)) {
 		CONN_GADGET_ERR("already device removed\n");
+		conn_gadget_unlock(&_conn_gadget_dev->open_excl);
 		return -ENODEV;
 	}
 
