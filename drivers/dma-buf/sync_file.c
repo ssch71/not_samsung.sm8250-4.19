@@ -396,6 +396,8 @@ static int sync_fill_fence_info(struct dma_fence *fence,
 	while (test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &fence->flags) &&
 	       !test_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &fence->flags))
 		cpu_relax();
+	/* pairs with smp_mb__before_atomic() in dma_fence_signal_locked() */
+	smp_rmb();
 	info->timestamp_ns =
 		test_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &fence->flags) ?
 		ktime_to_ns(fence->timestamp) :
