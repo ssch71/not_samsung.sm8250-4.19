@@ -722,6 +722,10 @@ void ieee80211_amsdu_to_8023s(struct sk_buff *skb, struct sk_buff_head *list,
 		frame->dev = skb->dev;
 		frame->priority = skb->priority;
 
+		/* too short for a SNAP header, leave it alone */
+		if (!pskb_may_pull(frame, ETH_ALEN + 2))
+			goto push_header;
+
 		payload = frame->data;
 		ethertype = (payload[6] << 8) | payload[7];
 		if (likely((ether_addr_equal(payload, rfc1042_header) &&
@@ -731,6 +735,7 @@ void ieee80211_amsdu_to_8023s(struct sk_buff *skb, struct sk_buff_head *list,
 			skb_pull(frame, ETH_ALEN + 2);
 		}
 
+push_header:
 		memcpy(skb_push(frame, sizeof(eth)), &eth, sizeof(eth));
 		__skb_queue_tail(list, frame);
 	}
