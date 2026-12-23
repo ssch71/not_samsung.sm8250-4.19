@@ -133,7 +133,8 @@ void rcv_prop_resp_status(const char * const buf)
 
 	memset(&prop_nci_rsp, 0, sizeof(prop_nci_rsp));
 	memcpy(prop_nci_rsp, buf, 3);
-	rcount = (size_t)prop_nci_rsp[2];
+	/* the length is an unsigned byte, prop_nci_rsp[] is signed */
+	rcount = (u8)prop_nci_rsp[2];
 
 	/* Read data: No need to wait for the interrupt */
 	ret = i2c_master_recv(pn547_dev->client, tmp, rcount);
