@@ -2918,6 +2918,9 @@ int hci_add_adv_instance(struct hci_dev *hdev, u8 instance, u32 flags,
 		if (!adv_instance)
 			return -ENOMEM;
 
+		INIT_DELAYED_WORK(&adv_instance->rpa_expired_cb,
+				  adv_instance_rpa_expired);
+
 		adv_instance->pending = true;
 		adv_instance->instance = instance;
 		list_add(&adv_instance->list, &hdev->adv_instances);
@@ -2944,9 +2947,6 @@ int hci_add_adv_instance(struct hci_dev *hdev, u8 instance, u32 flags,
 		adv_instance->duration = duration;
 
 	adv_instance->tx_power = HCI_TX_POWER_INVALID;
-
-	INIT_DELAYED_WORK(&adv_instance->rpa_expired_cb,
-			  adv_instance_rpa_expired);
 
 	BT_DBG("%s for %dMR", hdev->name, instance);
 
