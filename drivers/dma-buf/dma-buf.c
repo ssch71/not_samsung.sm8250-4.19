@@ -659,7 +659,8 @@ struct dma_buf *dma_buf_export(const struct dma_buf_export_info *exp_info)
 
 	if (from_kmem) {
 		dmabuf = kmem_cache_zalloc(kmem_dma_buf_pool, GFP_KERNEL);
-		dmabuf->from_kmem = true;
+		if (dmabuf)
+			dmabuf->from_kmem = true;
 	} else {
 		dmabuf = kzalloc(alloc_size, GFP_KERNEL);
 	}
