@@ -2918,6 +2918,7 @@ retry:
 			break;
 		}
 		mpd.do_map = 1;
+		give_up_on_write = false;
 
 		trace_ext4_da_write_pages(inode, mpd.first_page, mpd.wbc);
 		ret = mpage_prepare_extent_to_map(&mpd);
