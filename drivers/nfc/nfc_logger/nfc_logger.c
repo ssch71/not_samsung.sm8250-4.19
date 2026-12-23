@@ -31,6 +31,7 @@ static unsigned int g_curpos;
 static int is_nfc_logger_init;
 static int is_buf_full;
 static int log_max_count = -1;
+static DEFINE_SPINLOCK(log_lock);
 
 void nfc_logger_print_date_time(void)
 {
@@ -67,6 +68,7 @@ void nfc_logger_print(const char *fmt, ...)
 	unsigned long nsec;
 	volatile unsigned int curpos;
 	static int log_count = 0;
+	unsigned long flags;
 
 	if (!is_nfc_logger_init)
 		return;
@@ -78,12 +80,14 @@ void nfc_logger_print(const char *fmt, ...)
 
 	time = local_clock();
 	nsec = do_div(time, 1000000000);
-	len = snprintf(buf, sizeof(buf), "[%5lu.%06ld] ", (unsigned long)time, nsec / 1000);
+	len = scnprintf(buf, sizeof(buf), "[%5lu.%06ld] ", (unsigned long)time, nsec / 1000);
 
 	va_start(args, fmt);
-	len += vsnprintf(buf + len, MAX_STR_LEN, fmt, args);
+	len += vscnprintf(buf + len, sizeof(buf) - len, fmt, args);
 	va_end(args);
 
+	/* claim the room for this line before it is written */
+	spin_lock_irqsave(&log_lock, flags);
 	curpos = g_curpos;
 	if (curpos + len >= BUF_SIZE) {
 		g_curpos = curpos = 0;
@@ -91,7 +95,8 @@ void nfc_logger_print(const char *fmt, ...)
 	}
 	memcpy(log_buf + curpos, buf, len);
 	g_curpos += len;
-	
+	spin_unlock_irqrestore(&log_lock, flags);
+
 	log_count++;
 	if (log_count == 150) {
 		nfc_logger_print_date_time();
