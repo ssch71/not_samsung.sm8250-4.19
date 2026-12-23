@@ -154,7 +154,8 @@ ccic_misc_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			goto err1;
 		}
 
-		buf = kzalloc(MAX_BUF, GFP_KERNEL);
+		/* the PDIC driver stores whole words */
+		buf = kzalloc(ALIGN(MAX_BUF, 4), GFP_KERNEL);
 		if (!buf) {
 			ret = -EINVAL;
 			pr_err("%s - kzalloc error\n", __func__);

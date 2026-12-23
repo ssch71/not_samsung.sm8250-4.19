@@ -37,7 +37,8 @@
 #define MAX_DATA_FIRST_UVDMSET	12
 #define MAX_DATA_NORMAL_UVDMSET	16
 #define CHECKSUM_DATA_COUNT		20
-#define MAX_INPUT_DATA (255)
+/* set_endian() works on whole words, so this is a multiple of 4 */
+#define MAX_INPUT_DATA (256)
 
 extern struct max77705_usbc_platform_data *g_usbc_data;
 
@@ -1903,6 +1904,8 @@ int max77705_sec_uvdm_in_request_message(void *data)
 
 				usbpd_data->is_in_first_sec_uvdm_req = false;
 				/* 2. copy data to buffer */
+				if (received_data_size + SAMSUNGUVDM_MAXDATA_FIRST_UVDMSET > MAX_INPUT_DATA)
+					return -EMSGSIZE;
 				for (i = 0; i < SAMSUNGUVDM_MAXDATA_FIRST_UVDMSET; i++)
 					IN_DATA[received_data_size++] = ReadMSG[14 + i];
 
@@ -1916,7 +1919,14 @@ int max77705_sec_uvdm_in_request_message(void *data)
 			SEC_UVDM_TX_HEADER = (U_SEC_TX_DATA_HEADER *)&ReadMSG[6];
 			cur_uvdmset_data = SEC_UVDM_TX_HEADER->BITS.data_size_of_current_set;
 			cur_uvdmset_num = SEC_UVDM_TX_HEADER->BITS.order_of_current_uvdm_set;
-			/* 2. copy data to buffer */
+			/*
+			 * 2. copy data to buffer. The set numbers come from the
+			 * accessory, which can keep this loop going for ever.
+			 */
+			if (received_data_size + SAMSUNGUVDM_MAXDATA_NORMAL_UVDMSET > MAX_INPUT_DATA) {
+				msg_maxim("too much data");
+				return -EMSGSIZE;
+			}
 			for (i = 0 ; i < SAMSUNGUVDM_MAXDATA_NORMAL_UVDMSET ; i++)
 				IN_DATA[received_data_size++] = ReadMSG[10 + i];
 			total_received_data_size += cur_uvdmset_data;
