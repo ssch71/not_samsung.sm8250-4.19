@@ -12,7 +12,7 @@
 #include "unicode.h"
 #include "vfs_cache.h"
 
-#define KSMBD_VERSION	"3.5.0"
+#define KSMBD_VERSION	"3.5.4"
 
 extern int ksmbd_debug_types;
 
@@ -53,6 +53,33 @@ extern void ntstatus_to_dos(__le32 ntstatus, __u8 *eclass, __le16 *ecode);
 
 #ifndef LOOKUP_NO_SYMLINKS
 #define LOOKUP_NO_SYMLINKS 0
+#endif
+
+#define KSMBD_DEFAULT_GFP	GFP_KERNEL | __GFP_RETRY_MAYFAIL
+
+#ifndef lockdep_assert_not_held
+#ifdef CONFIG_LOCKDEP
+#define lockdep_assert_not_held(l)					\
+	WARN_ON_ONCE(debug_locks && lockdep_is_held(l))
+#else
+#define lockdep_assert_not_held(l)	do { (void)(l); } while (0)
+#endif
+#endif
+
+/*
+ * The first versions of xa_for_each() took other arguments, and their
+ * xa_find_after() never returns for an index that needs the full height of
+ * the tree, such as the address of a connection.
+ */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define ksmbd_xa_for_each(xa, index, entry) xa_for_each(xa, index, entry)
+#else
+#define ksmbd_xa_for_each(xa, index, entry)				\
+	for ((index) = 0,						\
+	     (entry) = xa_find(xa, &(index), ULONG_MAX, XA_PRESENT);	\
+	     (entry);							\
+	     (entry) = ++(index) ?					\
+		       xa_find(xa, &(index), ULONG_MAX, XA_PRESENT) : NULL)
 #endif
 
 #endif /* __KSMBD_GLOB_H */

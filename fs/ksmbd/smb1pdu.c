@@ -260,7 +260,7 @@ int smb_allocate_rsp_buf(struct ksmbd_work *work)
 			sz = large_sz;
 	}
 
-	work->response_buf = kvmalloc(sz, GFP_KERNEL | __GFP_ZERO);
+	work->response_buf = kvmalloc(sz, KSMBD_DEFAULT_GFP | __GFP_ZERO);
 	work->response_sz = sz;
 
 	if (!work->response_buf) {
@@ -336,8 +336,10 @@ int smb_check_user_session(struct ksmbd_work *work)
 	}
 
 	work->sess = ksmbd_session_lookup(conn, le16_to_cpu(req_hdr->Uid));
-	if (work->sess)
+	if (work->sess) {
+		ksmbd_user_session_get(work->sess);
 		return 1;
+	}
 	ksmbd_debug(SMB, "Invalid user session, Uid %u\n",
 		    le16_to_cpu(req_hdr->Uid));
 	return -EINVAL;
@@ -394,7 +396,7 @@ int smb_session_disconnect(struct ksmbd_work *work)
 	/* setting CifsExiting here may race with start_tcp_sess */
 	ksmbd_conn_set_need_reconnect(conn);
 
-	ksmbd_conn_wait_idle(conn, sess->id);
+	ksmbd_conn_wait_idle(conn);
 
 	ksmbd_tree_conn_session_logoff(sess);
 
@@ -568,7 +570,7 @@ int smb_tree_connect_andx(struct ksmbd_work *work)
 		goto out_err;
 	}
 
-	status = ksmbd_tree_conn_connect(conn, sess, name);
+	status = ksmbd_tree_conn_connect(work, name);
 	if (status.ret == KSMBD_TREE_CONN_STATUS_OK)
 		rsp_hdr->Tid = cpu_to_le16(status.tree_conn->id);
 	else
@@ -768,7 +770,7 @@ static char *smb_get_dir_name(struct ksmbd_share_config *share,
 	}
 	ksmbd_debug(SMB, "pattern searched = %s pattern_len = %d\n",
 		    pattern_pos, pattern_len);
-	pattern = kmalloc(pattern_len + 1, GFP_KERNEL);
+	pattern = kmalloc(pattern_len + 1, KSMBD_DEFAULT_GFP);
 	if (!pattern) {
 		rc = -ENOMEM;
 		goto err_name;
@@ -884,6 +886,7 @@ int smb_rename(struct ksmbd_work *work)
 		goto out;
 	}
 
+	ksmbd_update_fstate(&work->sess->file_table, fp, FP_INITED);
 	rc = ksmbd_vfs_fp_rename(work, fp, newname);
 	if (rc) {
 		rsp->hdr.Status.CifsError = STATUS_NO_MEMORY;
@@ -1161,7 +1164,7 @@ static int build_sess_rsp_extsec(struct ksmbd_conn *conn,
 
 			sz = sizeof(struct negotiate_message) +
 				(strlen(ksmbd_netbios_name()) * 2 + 1 + 4) * 6;
-			neg_blob = kmalloc(sz, GFP_KERNEL);
+			neg_blob = kmalloc(sz, KSMBD_DEFAULT_GFP);
 			if (!neg_blob) {
 				err = -ENOMEM;
 				goto out_err;
@@ -1273,8 +1276,9 @@ no_password_check:
 			rsp->ByteCount = rsp->SecurityBlobLength;
 		}
 	} else {
-		pr_err("Invalid phase\n");
+		pr_err("Invalid phase %d\n", negblob->MessageType);
 		err = -EINVAL;
+		goto out_err;
 	}
 
 	/* this is an ANDx command ? */
@@ -1331,6 +1335,7 @@ int smb_session_setup_andx(struct ksmbd_work *work)
 			rc = -ENOENT;
 			goto out_err;
 		}
+		ksmbd_user_session_get(sess);
 		ksmbd_debug(SMB, "Reuse session ID: %llu, Uid: %u\n",
 			    sess->id, uid);
 	} else {
@@ -1371,6 +1376,7 @@ out_err:
 	rsp->resp.ByteCount = 0;
 	if (rc < 0 && sess) {
 		xa_erase(&conn->sessions, sess->id);
+		hash_del(&sess->hlist);
 		ksmbd_session_destroy(sess);
 		work->sess = NULL;
 	}
@@ -1608,7 +1614,7 @@ static struct ksmbd_lock *smb_lock_init(struct file_lock *flock,
 {
 	struct ksmbd_lock *lock;
 
-	lock = kzalloc(sizeof(struct ksmbd_lock), GFP_KERNEL);
+	lock = kzalloc(sizeof(struct ksmbd_lock), KSMBD_DEFAULT_GFP);
 	if (!lock)
 		return NULL;
 
@@ -1649,7 +1655,7 @@ int smb_locking_andx(struct ksmbd_work *work)
 	unsigned int cmd = 0;
 	LIST_HEAD(lock_list);
 	LIST_HEAD(rollback_list);
-	int locked, timeout;
+	int locked, timeout, bkt;
 	const unsigned long long loff_max = ~0;
 	struct ksmbd_conn *conn;
 
@@ -1776,7 +1782,7 @@ int smb_locking_andx(struct ksmbd_work *work)
 		list_del(&smb_lock->llist);
 		/* check locks in connections */
 		down_read(&conn_list_lock);
-		list_for_each_entry(conn, &conn_list, conns_list) {
+		hash_for_each(conn_list, bkt, conn, hlist) {
 			spin_lock(&conn->llist_lock);
 			list_for_each_entry_safe(cmp_lock, tmp2, &conn->lock_list, clist) {
 				if (file_inode(cmp_lock->fl->fl_file) !=
@@ -1941,8 +1947,8 @@ skip:
 			flock->fl_end = offset + length;
 
 		locked = 0;
-		up_read(&conn_list_lock);
-		list_for_each_entry(conn, &conn_list, conns_list) {
+		down_read(&conn_list_lock);
+		hash_for_each(conn_list, bkt, conn, hlist) {
 			spin_lock(&conn->llist_lock);
 			list_for_each_entry(cmp_lock, &conn->lock_list, clist) {
 				if (file_inode(cmp_lock->fl->fl_file) !=
@@ -2278,9 +2284,9 @@ out:
 /*
  * helper to create a file/directory with a given mode
  */
-static int smb_common_create(struct ksmbd_work *work, struct path *parent_path,
-			     struct path *path, char *name, int open_flags,
-			     umode_t posix_mode, bool is_dir)
+static int smb_common_create(struct ksmbd_work *work, struct path *path,
+			     char *name, int open_flags, umode_t posix_mode,
+			     bool is_dir)
 {
 	struct ksmbd_share_config *share = work->tcon->share_conf;
 	umode_t mode;
@@ -2303,20 +2309,11 @@ static int smb_common_create(struct ksmbd_work *work, struct path *parent_path,
 			return err;
 	}
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	err = ksmbd_vfs_kern_path_locked(work, name, 0, parent_path, path, 0);
-	if (err) {
-		pr_err("cannot get linux path (%s), err = %d\n", name, err);
-		return err;
-	}
-
-#else
 	err = ksmbd_vfs_kern_path(work, name, 0, path, 0);
 	if (err) {
 		pr_err("cannot get linux path (%s), err = %d\n", name, err);
 		return err;
 	}
-#endif
 
 	return 0;
 }
@@ -2335,7 +2332,7 @@ int smb_nt_create_andx(struct ksmbd_work *work)
 	struct ksmbd_conn *conn = work->conn;
 	struct ksmbd_tree_connect *tcon = work->tcon;
 	struct ksmbd_share_config *share = work->tcon->share_conf;
-	struct path path, parent_path;
+	struct path path;
 	struct kstat stat;
 	int oplock_flags, file_info, open_flags, may_flags, access_flags;
 	char *name;
@@ -2407,7 +2404,7 @@ int smb_nt_create_andx(struct ksmbd_work *work)
 	/* here allocated +2 (UNI '\0') length for both ASCII & UNI
 	 * to avoid unnecessary if/else check
 	 */
-	src = kzalloc(le16_to_cpu(req->NameLength) + 2, GFP_KERNEL);
+	src = kzalloc(le16_to_cpu(req->NameLength) + 2, KSMBD_DEFAULT_GFP);
 	if (!src) {
 		rsp->hdr.Status.CifsError = STATUS_NO_MEMORY;
 
@@ -2439,7 +2436,7 @@ int smb_nt_create_andx(struct ksmbd_work *work)
 	if (is_relative_root) {
 		char *full_name;
 
-		full_name = kasprintf(GFP_KERNEL, "\\%s\\%s", root, name);
+		full_name = kasprintf(KSMBD_DEFAULT_GFP, "\\%s\\%s", root, name);
 		if (!full_name) {
 			kfree(name);
 			rsp->hdr.Status.CifsError = STATUS_NO_MEMORY;
@@ -2472,16 +2469,9 @@ int smb_nt_create_andx(struct ksmbd_work *work)
 		goto out1;
 	}
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	err = ksmbd_vfs_kern_path_locked(work, conv_name, LOOKUP_NO_SYMLINKS,
-					 &parent_path, &path,
-					 (req->hdr.Flags & SMBFLG_CASELESS) &&
-						!create_directory);
-#else
 	err = ksmbd_vfs_kern_path(work, conv_name, LOOKUP_NO_SYMLINKS, &path,
 			(req->hdr.Flags & SMBFLG_CASELESS) &&
 			!create_directory);
-#endif
 	if (err) {
 		if (err == -EACCES || err == -EXDEV)
 			goto out;
@@ -2607,7 +2597,7 @@ int smb_nt_create_andx(struct ksmbd_work *work)
 		if (!create_directory)
 			mode |= S_IFREG;
 
-		err = smb_common_create(work, &parent_path, &path, conv_name,
+		err = smb_common_create(work, &path, conv_name,
 					open_flags, mode, create_directory);
 		if (err) {
 			ksmbd_debug(SMB, "smb_common_create err: %d\n", err);
@@ -2795,11 +2785,7 @@ int smb_nt_create_andx(struct ksmbd_work *work)
 	inc_rfc1001_len(&rsp->hdr, (rsp->hdr.WordCount * 2 + 0));
 
 free_path:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 out:
 	ksmbd_revert_fsids(work);
 out1:
@@ -2928,20 +2914,12 @@ static int smb_read_andx_pipe(struct ksmbd_work *work)
 	struct smb_com_read_req *req = work->request_buf;
 	struct smb_com_read_rsp *rsp = work->response_buf;
 	struct ksmbd_rpc_command *rpc_resp;
-	char *data_buf;
 	int ret = 0, nbytes = 0;
-	unsigned int count;
-	unsigned int rsp_buflen = MAX_CIFS_SMALL_BUFFER_SIZE -
-		sizeof(struct smb_com_read_rsp);
-
-	rsp_buflen = min((unsigned int)(MAX_CIFS_SMALL_BUFFER_SIZE -
-				sizeof(struct smb_com_read_rsp)), rsp_buflen);
-
-	count = min_t(unsigned int, le16_to_cpu(req->MaxCount), rsp_buflen);
-	data_buf = (char *) (&rsp->ByteCount) + sizeof(rsp->ByteCount);
 
 	rpc_resp = ksmbd_rpc_read(work->sess, req->Fid);
 	if (rpc_resp) {
+		void *aux_buf;
+
 		if (rpc_resp->flags != KSMBD_RPC_OK || !rpc_resp->payload_sz) {
 			rsp->hdr.Status.CifsError = STATUS_UNEXPECTED_IO_ERROR;
 			kvfree(rpc_resp);
@@ -2949,10 +2927,25 @@ static int smb_read_andx_pipe(struct ksmbd_work *work)
 		}
 
 		nbytes = rpc_resp->payload_sz;
-		memcpy(data_buf, rpc_resp->payload, rpc_resp->payload_sz);
+		aux_buf = kvmalloc(nbytes, GFP_KERNEL);
+		if (!aux_buf) {
+			kvfree(rpc_resp);
+			return -ENOMEM;
+		}
+		memcpy(aux_buf, rpc_resp->payload, nbytes);
+
 		kvfree(rpc_resp);
+		ret = ksmbd_iov_pin_rsp_read(work, (char *)rsp + 4,
+					     sizeof (struct smb_com_read_rsp) - 4,
+					     aux_buf, nbytes);
+		if (ret) {
+			kvfree(aux_buf);
+			rsp->hdr.Status.CifsError = STATUS_UNEXPECTED_IO_ERROR;
+			return -EINVAL;
+		}
 	} else {
-		ret = -EINVAL;
+		rsp->hdr.Status.CifsError = STATUS_UNEXPECTED_IO_ERROR;
+		return -EINVAL;
 	}
 
 	rsp->hdr.Status.CifsError = STATUS_SUCCESS;
@@ -3042,7 +3035,7 @@ int smb_read_andx(struct ksmbd_work *work)
 	ksmbd_debug(SMB, "filename %pd, offset %lld, count %zu\n",
 		    fp->filp->f_path.dentry, pos, count);
 
-	work->aux_payload_buf = kvmalloc(count, GFP_KERNEL | __GFP_ZERO);
+	work->aux_payload_buf = kvmalloc(count, KSMBD_DEFAULT_GFP | __GFP_ZERO);
 	if (!work->aux_payload_buf) {
 		err = -ENOMEM;
 		goto out;
@@ -3905,7 +3898,7 @@ static void *ksmbd_realloc_response(void *ptr, size_t old_sz, size_t new_sz)
 	size_t sz = min(old_sz, new_sz);
 	void *nptr;
 
-	nptr = kvmalloc(new_sz, GFP_KERNEL | __GFP_ZERO);
+	nptr = kvmalloc(new_sz, KSMBD_DEFAULT_GFP | __GFP_ZERO);
 	if (!nptr)
 		return ptr;
 	memcpy(nptr, ptr, sz);
@@ -3926,7 +3919,7 @@ static int smb_readlink(struct ksmbd_work *work, struct path *path)
 	int err, name_len, link_len;
 	char *buf, *ptr;
 
-	buf = kzalloc((CIFS_MF_SYMLINK_LINK_MAXLEN), GFP_KERNEL);
+	buf = kzalloc((CIFS_MF_SYMLINK_LINK_MAXLEN), KSMBD_DEFAULT_GFP);
 	if (!buf) {
 		rsp->hdr.Status.CifsError = STATUS_NO_MEMORY;
 		return -ENOMEM;
@@ -4121,11 +4114,7 @@ static int query_path_info(struct ksmbd_work *work)
 	struct smb_com_trans2_rsp *rsp = work->response_buf;
 	struct trans2_qpi_req_params *req_params;
 	char *name = NULL;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	struct path path, parent_path;
-#else
 	struct path path;
-#endif
 	struct kstat st;
 	int rc;
 	char *ptr;
@@ -4151,12 +4140,7 @@ static int query_path_info(struct ksmbd_work *work)
 		rsp->hdr.Status.CifsError = STATUS_NO_MEMORY;
 		return -ENOMEM;
 	}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	rc = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					&parent_path, &path, 0);
-#else
 	rc = ksmbd_vfs_kern_path(work, name, LOOKUP_NO_SYMLINKS, &path, 0);
-#endif
 	if (rc) {
 		if (rc == -EACCES || rc == -EXDEV)
 			rsp_hdr->Status.CifsError = STATUS_ACCESS_DENIED;
@@ -4584,11 +4568,7 @@ static int query_path_info(struct ksmbd_work *work)
 	}
 
 err_out:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 out:
 	ksmbd_revert_fsids(work);
 	kfree(name);
@@ -5004,12 +4984,7 @@ static int smb_posix_open(struct ksmbd_work *work)
 		kfree(name);
 		return -ENOMEM;
 	}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	err = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					 &parent_path, &path, 0);
-#else
 	err = ksmbd_vfs_kern_path(work, name, LOOKUP_NO_SYMLINKS, &path, 0);
-#endif
 	if (err) {
 		file_present = false;
 		ksmbd_debug(SMB, "cannot get linux path for %s, err = %d\n",
@@ -5072,7 +5047,7 @@ static int smb_posix_open(struct ksmbd_work *work)
 	}
 
 	if (!file_present && (posix_open_flags & O_CREAT)) {
-		err = smb_common_create(work, &parent_path, &path, name,
+		err = smb_common_create(work, &path, name,
 					posix_open_flags, mode,
 					create_directory);
 		if (err) {
@@ -5173,14 +5148,11 @@ prepare_rsp:
 	inc_rfc1001_len(&pSMB_rsp->hdr, (pSMB_rsp->hdr.WordCount * 2 + 117));
 
 free_path:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 out:
 	switch (err) {
 	case 0:
+		ksmbd_update_fstate(&work->sess->file_table, fp, FP_INITED);
 		break;
 	case -ENOSPC:
 		pSMB_rsp->hdr.Status.CifsError = STATUS_DISK_FULL;
@@ -5224,7 +5196,7 @@ static int smb_posix_unlink(struct ksmbd_work *work)
 	struct unlink_psx_rsp *psx_rsp = NULL;
 	struct ksmbd_share_config *share = work->tcon->share_conf;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	struct path path, parent_path;
+	struct path path;
 #endif
 	char *name;
 	int rc = 0;
@@ -5243,13 +5215,13 @@ static int smb_posix_unlink(struct ksmbd_work *work)
 	}
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 	rc = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					&parent_path, &path, 0);
+					&path, 0);
 	if (rc < 0)
 		goto out;
 
 	rc = ksmbd_vfs_remove_file(work, &path);
 
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
+	ksmbd_vfs_kern_path_unlock(&path);
 #else
 	rc = ksmbd_vfs_remove_file(work, name);
 #endif
@@ -5473,7 +5445,7 @@ static int smb_set_ea(struct ksmbd_work *work)
 
 		next = ea->name_len + le16_to_cpu(ea->value_len) + 4;
 
-		attr_name = kmalloc(XATTR_NAME_MAX + 1, GFP_KERNEL);
+		attr_name = kmalloc(XATTR_NAME_MAX + 1, KSMBD_DEFAULT_GFP);
 		if (!attr_name) {
 			rc = -ENOMEM;
 			goto out;
@@ -6083,11 +6055,7 @@ static int find_first(struct ksmbd_work *work)
 	struct smb_com_trans2_rsp *rsp = work->response_buf;
 	struct smb_com_trans2_ffirst_req_params *req_params;
 	struct smb_com_trans2_ffirst_rsp_parms *params = NULL;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	struct path path, parent_path;
-#else
 	struct path path;
-#endif
 	struct ksmbd_dirent *de;
 	struct ksmbd_file *dir_fp = NULL;
 	struct kstat kstat;
@@ -6123,17 +6091,11 @@ static int find_first(struct ksmbd_work *work)
 	/* convert '/' to null character to avoid lookup failing */
 	if (strlen(dirpath) == 1 && dirpath[0] == '/')
 		dirpath[0] = '\0';
-
-	ksmbd_debug(SMB, "complete dir path = %s\n", dirpath);
-	rc = ksmbd_vfs_kern_path_locked(work, dirpath,
-					LOOKUP_NO_SYMLINKS | LOOKUP_DIRECTORY,
-					&parent_path, &path, 0);
-#else
+#endif
 	ksmbd_debug(SMB, "complete dir path = %s\n",  dirpath);
 	rc = ksmbd_vfs_kern_path(work, dirpath,
 				 LOOKUP_NO_SYMLINKS | LOOKUP_DIRECTORY,
 				 &path, 0);
-#endif
 	if (rc < 0) {
 		ksmbd_debug(SMB, "cannot create vfs root path <%s> %d\n",
 			    dirpath, rc);
@@ -6158,17 +6120,13 @@ static int find_first(struct ksmbd_work *work)
 		dir_fp = NULL;
 		goto err_free_kernpath;
 	}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	inode_unlock(d_inode(parent_path.dentry));
-	path_put(&parent_path);
-#endif
 
 	down_write(&dir_fp->f_ci->m_lock);
 	list_add(&dir_fp->node, &dir_fp->f_ci->m_fp_list);
 	up_write(&dir_fp->f_ci->m_lock);
 
 	set_ctx_actor(&dir_fp->readdir_data.ctx, ksmbd_fill_dirent);
-	dir_fp->readdir_data.dirent = (void *)__get_free_page(GFP_KERNEL);
+	dir_fp->readdir_data.dirent = (void *)__get_free_page(KSMBD_DEFAULT_GFP);
 	if (!dir_fp->readdir_data.dirent) {
 		rc = -ENOMEM;
 		goto err_out;
@@ -6184,7 +6142,7 @@ static int find_first(struct ksmbd_work *work)
 	if (params_count % 4)
 		data_alignment_offset = 4 - params_count % 4;
 
-	d_info.smb1_name = kmalloc(NAME_MAX + 1, GFP_KERNEL);
+	d_info.smb1_name = kmalloc(NAME_MAX + 1, KSMBD_DEFAULT_GFP);
 	if (!d_info.smb1_name) {
 		rc = -ENOMEM;
 		goto err_out;
@@ -6360,11 +6318,7 @@ static int find_first(struct ksmbd_work *work)
 	return 0;
 
 err_free_kernpath:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 err_free_dirpath:
 	kfree(dirpath);
 err_out:
@@ -6445,7 +6399,7 @@ static int find_next(struct ksmbd_work *work)
 	if (params_count % 4)
 		data_alignment_offset = 4 - params_count % 4;
 
-	d_info.smb1_name = kmalloc(NAME_MAX + 1, GFP_KERNEL);
+	d_info.smb1_name = kmalloc(NAME_MAX + 1, KSMBD_DEFAULT_GFP);
 	if (!d_info.smb1_name) {
 		rc = -ENOMEM;
 		goto err_out;
@@ -7517,19 +7471,10 @@ static int smb_common_mkdir(struct ksmbd_work *work, char *name, mode_t mode)
 	if (test_share_config_flag(work->tcon->share_conf,
 				   KSMBD_SHARE_FLAG_STORE_DOS_ATTRS)) {
 		__u64 ctime;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-		struct path path, parent_path;
-#else
 		struct path path;
-#endif
 		struct xattr_dos_attrib da = {0};
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-		err = ksmbd_vfs_kern_path_locked(work, name, 0,
-						 &parent_path, &path, 1);
-#else
 		err = ksmbd_vfs_kern_path(work, name, 0, &path, 1);
-#endif
 		if (!err) {
 			ctime = ksmbd_UnixTimeToNT(current_time(d_inode(path.dentry)));
 
@@ -7543,11 +7488,7 @@ static int smb_common_mkdir(struct ksmbd_work *work, char *name, mode_t mode)
 			err = compat_ksmbd_vfs_set_dos_attrib_xattr(&path, &da, false);
 			if (err)
 				ksmbd_debug(SMB, "failed to store creation time in xattr\n");
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-			ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 			path_put(&path);
-#endif
 		}
 		err = 0;
 	}
@@ -7731,11 +7672,7 @@ int smb_checkdir(struct ksmbd_work *work)
 	struct smb_com_check_directory_req *req = work->request_buf;
 	struct smb_com_check_directory_rsp *rsp = work->response_buf;
 	struct ksmbd_share_config *share = work->tcon->share_conf;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	struct path path, parent_path;
-#else
 	struct path path;
-#endif
 	struct kstat stat;
 	char *name, *last;
 	int err;
@@ -7746,13 +7683,8 @@ int smb_checkdir(struct ksmbd_work *work)
 		rsp->hdr.Status.CifsError = STATUS_OBJECT_NAME_INVALID;
 		return PTR_ERR(name);
 	}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	err = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					 &parent_path, &path, caseless_lookup);
-#else
 	err = ksmbd_vfs_kern_path(work, name, LOOKUP_NO_SYMLINKS, &path,
 				  caseless_lookup);
-#endif
 	if (err) {
 		if (err == -ENOENT) {
 			/*
@@ -7766,16 +7698,9 @@ int smb_checkdir(struct ksmbd_work *work)
 			if (last && last[1] != '\0') {
 				*last = '\0';
 				last++;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-				err = ksmbd_vfs_kern_path_locked(work, name,
-						LOOKUP_FOLLOW | LOOKUP_DIRECTORY,
-						&parent_path, &path,
-						caseless_lookup);
-#else
 				err = ksmbd_vfs_kern_path(work, name, LOOKUP_FOLLOW |
 						LOOKUP_DIRECTORY, &path,
 						caseless_lookup);
-#endif
 			} else {
 				ksmbd_debug(SMB, "can't lookup parent %s\n",
 					name);
@@ -7825,11 +7750,7 @@ int smb_checkdir(struct ksmbd_work *work)
 	}
 
 out:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 	kfree(name);
 	return err;
 }
@@ -7868,7 +7789,7 @@ int smb_rmdir(struct ksmbd_work *work)
 	struct smb_com_delete_directory_rsp *rsp = work->response_buf;
 	struct ksmbd_share_config *share = work->tcon->share_conf;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	struct path path, parent_path;
+	struct path path;
 #endif
 	char *name;
 	int err;
@@ -7887,7 +7808,7 @@ int smb_rmdir(struct ksmbd_work *work)
 	}
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 	err = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					 &parent_path, &path, 0);
+					 &path, 0);
 	if (err < 0) {
 		kfree(name);
 		return err;
@@ -7895,7 +7816,7 @@ int smb_rmdir(struct ksmbd_work *work)
 
 	err = ksmbd_vfs_remove_file(work, &path);
 
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
+	ksmbd_vfs_kern_path_unlock(&path);
 #else
 	err = ksmbd_vfs_remove_file(work, name);
 #endif
@@ -7951,14 +7872,14 @@ int smb_unlink(struct ksmbd_work *work)
 		err = -ESHARE;
 	else {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-		struct path path, parent_path;
+		struct path path;
 
 		err = ksmbd_vfs_kern_path_locked(work, name,
 						 LOOKUP_NO_SYMLINKS,
-						 &parent_path, &path, 0);
+						 &path, 0);
 		if (!err) {
 			err = ksmbd_vfs_remove_file(work, &path);
-			ksmbd_vfs_kern_path_unlock(&parent_path, &path);
+			ksmbd_vfs_kern_path_unlock(&path);
 		}
 #else
 		err = ksmbd_vfs_remove_file(work, name);
@@ -8093,11 +8014,7 @@ static __le32 smb_query_info_path(struct ksmbd_work *work, struct kstat *st)
 {
 	struct smb_com_query_information_req *req = work->request_buf;
 	struct ksmbd_share_config *share = work->tcon->share_conf;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	struct path path, parent_path;
-#else
 	struct path path;
-#endif
 	char *name;
 	__le32 err = 0;
 	int ret;
@@ -8110,12 +8027,7 @@ static __le32 smb_query_info_path(struct ksmbd_work *work, struct kstat *st)
 		kfree(name);
 		return STATUS_NO_MEMORY;
 	}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ret = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					 &parent_path, &path, 0);
-#else
 	ret = ksmbd_vfs_kern_path(work, name, LOOKUP_NO_SYMLINKS, &path, 0);
-#endif
 	if (ret) {
 		pr_err("look up failed err %d\n", ret);
 
@@ -8129,11 +8041,7 @@ static __le32 smb_query_info_path(struct ksmbd_work *work, struct kstat *st)
 
 	err = vfs_getattr(&path, st, STATX_BASIC_STATS,
 			  AT_STATX_SYNC_AS_STAT);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 out:
 	ksmbd_revert_fsids(work);
 	kfree(name);
@@ -8287,7 +8195,7 @@ int smb_open_andx(struct ksmbd_work *work)
 	struct smb_com_openx_req *req = work->request_buf;
 	struct smb_com_openx_rsp *rsp = work->response_buf;
 	struct ksmbd_share_config *share = work->tcon->share_conf;
-	struct path path, parent_path;
+	struct path path;
 	struct kstat stat;
 	int oplock_flags, file_info, open_flags, may_flags;
 	char *name;
@@ -8328,14 +8236,8 @@ int smb_open_andx(struct ksmbd_work *work)
 		return -ENOMEM;
 	}
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	err = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					 &parent_path, &path,
-					 req->hdr.Flags & SMBFLG_CASELESS);
-#else
 	err = ksmbd_vfs_kern_path(work, name, LOOKUP_NO_SYMLINKS, &path,
 				  req->hdr.Flags & SMBFLG_CASELESS);
-#endif
 	if (err) {
 		if (err == -EACCES || err == -EXDEV)
 			goto out;
@@ -8380,7 +8282,7 @@ int smb_open_andx(struct ksmbd_work *work)
 			mode &= ~0222;
 
 		mode |= S_IFREG;
-		err = smb_common_create(work, &parent_path, &path, name,
+		err = smb_common_create(work, &path, name,
 					open_flags, mode, false);
 		if (err) {
 			ksmbd_debug(SMB, "smb_common_create err: %d\n", err);
@@ -8524,11 +8426,7 @@ int smb_open_andx(struct ksmbd_work *work)
 	inc_rfc1001_len(&rsp->hdr, rsp->hdr.WordCount * 2);
 
 free_path:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 out:
 	ksmbd_revert_fsids(work);
 	if (err) {
@@ -8579,11 +8477,7 @@ int smb_setattr(struct ksmbd_work *work)
 	struct smb_com_setattr_req *req = work->request_buf;
 	struct smb_com_setattr_rsp *rsp = work->response_buf;
 	struct ksmbd_share_config *share = work->tcon->share_conf;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	struct path path, parent_path;
-#else
 	struct path path;
-#endif
 	struct kstat stat;
 	struct iattr attrs;
 	int err = 0;
@@ -8595,14 +8489,8 @@ int smb_setattr(struct ksmbd_work *work)
 		rsp->hdr.Status.CifsError = STATUS_OBJECT_NAME_INVALID;
 		return PTR_ERR(name);
 	}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	err = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					 &parent_path, &path,
-					 req->hdr.Flags & SMBFLG_CASELESS);
-#else
 	err = ksmbd_vfs_kern_path(work, name, LOOKUP_NO_SYMLINKS, &path,
 				  req->hdr.Flags & SMBFLG_CASELESS);
-#endif
 	if (err) {
 		ksmbd_debug(SMB, "look up failed err %d\n", err);
 		rsp->hdr.Status.CifsError = STATUS_OBJECT_NAME_NOT_FOUND;
@@ -8618,11 +8506,7 @@ int smb_setattr(struct ksmbd_work *work)
 	attrs.ia_valid = 0;
 	attrs.ia_mode = 0;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 
 	dos_attr = le16_to_cpu(req->attr);
 	if (!dos_attr)

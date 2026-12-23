@@ -6,6 +6,7 @@
 #include <linux/list.h>
 #include <linux/slab.h>
 #include <linux/rwsem.h>
+#include <linux/xarray.h>
 
 #include "ksmbd_ida.h"
 #include "user_session.h"
@@ -17,27 +18,26 @@
 
 static DEFINE_IDA(session_ida);
 
-#define SESSION_HASH_BITS		3
+#define SESSION_HASH_BITS		12
 static DEFINE_HASHTABLE(sessions_table, SESSION_HASH_BITS);
 static DECLARE_RWSEM(sessions_table_lock);
 
 struct ksmbd_session_rpc {
 	int			id;
 	unsigned int		method;
-	struct list_head	list;
 };
 
 static void free_channel_list(struct ksmbd_session *sess)
 {
 	struct channel *chann;
-	struct channel *tmp;
+	unsigned long index;
 
-	down_write(&sess->chann_lock);
-	list_for_each_entry_safe(chann, tmp, &sess->ksmbd_chann_list, list) {
-		list_del(&chann->list);
+	ksmbd_xa_for_each(&sess->ksmbd_chann_list, index, chann) {
+		xa_erase(&sess->ksmbd_chann_list, index);
 		kfree(chann);
 	}
-	up_write(&sess->chann_lock);
+
+	xa_destroy(&sess->ksmbd_chann_list);
 }
 
 static void __session_rpc_close(struct ksmbd_session *sess,
@@ -57,14 +57,16 @@ static void __session_rpc_close(struct ksmbd_session *sess,
 static void ksmbd_session_rpc_clear_list(struct ksmbd_session *sess)
 {
 	struct ksmbd_session_rpc *entry;
-	struct ksmbd_session_rpc *tmp;
+	unsigned long index;
 
 	down_write(&sess->rpc_lock);
-	list_for_each_entry_safe(entry, tmp, &sess->rpc_handle_list, list) {
-		list_del_init(&entry->list);
+	ksmbd_xa_for_each(&sess->rpc_handle_list, index, entry) {
+		xa_erase(&sess->rpc_handle_list, index);
 		__session_rpc_close(sess, entry);
 	}
 	up_write(&sess->rpc_lock);
+
+	xa_destroy(&sess->rpc_handle_list);
 }
 
 static int __rpc_method(char *rpc_name)
@@ -90,38 +92,40 @@ static int __rpc_method(char *rpc_name)
 
 int ksmbd_session_rpc_open(struct ksmbd_session *sess, char *rpc_name)
 {
-	struct ksmbd_session_rpc *entry;
+	struct ksmbd_session_rpc *entry, *old;
 	struct ksmbd_rpc_command *resp;
-	int method;
+	int method, id;
 
 	method = __rpc_method(rpc_name);
 	if (!method)
 		return -EINVAL;
 
-	entry = kzalloc(sizeof(struct ksmbd_session_rpc), GFP_KERNEL);
+	entry = kzalloc(sizeof(struct ksmbd_session_rpc), KSMBD_DEFAULT_GFP);
 	if (!entry)
 		return -ENOMEM;
 
 	entry->method = method;
-	entry->id = ksmbd_ipc_id_alloc();
-	if (entry->id < 0)
+	entry->id = id = ksmbd_ipc_id_alloc();
+	if (id < 0)
 		goto free_entry;
 
-	INIT_LIST_HEAD(&entry->list);
-	down_read(&sess->rpc_lock);
-	list_add(&entry->list, &sess->rpc_handle_list);
-
-	resp = ksmbd_rpc_open(sess, entry->id);
-	if (!resp) {
-		list_del_init(&entry->list);
-		up_read(&sess->rpc_lock);
+	down_write(&sess->rpc_lock);
+	old = xa_store(&sess->rpc_handle_list, id, entry, KSMBD_DEFAULT_GFP);
+	if (xa_is_err(old)) {
+		up_write(&sess->rpc_lock);
 		goto free_id;
 	}
 
-	up_read(&sess->rpc_lock);
-	kvfree(resp);
-	return entry->id;
+	resp = ksmbd_rpc_open(sess, id);
+	if (!resp) {
+		xa_erase(&sess->rpc_handle_list, entry->id);
+		up_write(&sess->rpc_lock);
+		goto free_id;
+	}
 
+	up_write(&sess->rpc_lock);
+	kvfree(resp);
+	return id;
 free_id:
 	ksmbd_rpc_id_free(entry->id);
 free_entry:
@@ -134,15 +138,9 @@ void ksmbd_session_rpc_close(struct ksmbd_session *sess, int id)
 	struct ksmbd_session_rpc *entry;
 
 	down_write(&sess->rpc_lock);
-	list_for_each_entry(entry, &sess->rpc_handle_list, list) {
-		if (entry->id != id)
-			continue;
-
-		list_del_init(&entry->list);
+	entry = xa_erase(&sess->rpc_handle_list, id);
+	if (entry)
 		__session_rpc_close(sess, entry);
-		up_write(&sess->rpc_lock);
-		return;
-	}
 	up_write(&sess->rpc_lock);
 }
 
@@ -151,12 +149,9 @@ int ksmbd_session_rpc_method(struct ksmbd_session *sess, int id)
 	struct ksmbd_session_rpc *entry;
 
 	lockdep_assert_held(&sess->rpc_lock);
-	list_for_each_entry(entry, &sess->rpc_handle_list, list) {
-		if (entry->id == id)
-			return entry->method;
-	}
+	entry = xa_load(&sess->rpc_handle_list, id);
 
-	return 0;
+	return entry ? entry->method : 0;
 }
 
 void ksmbd_session_destroy(struct ksmbd_session *sess)
@@ -169,6 +164,7 @@ void ksmbd_session_destroy(struct ksmbd_session *sess)
 
 	ksmbd_tree_conn_session_logoff(sess);
 	ksmbd_destroy_file_table(&sess->file_table);
+	ksmbd_launch_ksmbd_durable_scavenger();
 	ksmbd_session_rpc_clear_list(sess);
 	free_channel_list(sess);
 	kfree(sess->Preauth_HashValue);
@@ -191,26 +187,29 @@ struct ksmbd_session *__session_lookup(unsigned long long id)
 
 static void ksmbd_expire_session(struct ksmbd_conn *conn)
 {
+	unsigned long id;
 	struct ksmbd_session *sess;
-	struct ksmbd_session *tmp;
 
+	down_write(&sessions_table_lock);
 	down_write(&conn->session_lock);
-	list_for_each_entry_safe(sess, tmp, &conn->sessions, sessions_list) {
-		if (sess->state == SMB2_SESSION_VALID &&
-		    !time_after(jiffies,
-				sess->last_active + SMB2_SESSION_TIMEOUT))
-			continue;
-
-		list_del_init(&sess->sessions_list);
+	ksmbd_xa_for_each(&conn->sessions, id, sess) {
+		if (atomic_read(&sess->refcnt) <= 1 &&
+		    (sess->state != SMB2_SESSION_VALID ||
+		     time_after(jiffies,
+			       sess->last_active + SMB2_SESSION_TIMEOUT))) {
+			xa_erase(&conn->sessions, sess->id);
 #ifdef CONFIG_SMB_INSECURE_SERVER
-		if (hash_hashed(&sess->hlist))
-			hash_del(&sess->hlist);
+			if (hash_hashed(&sess->hlist))
+				hash_del(&sess->hlist);
 #else
-		hash_del(&sess->hlist);
+			hash_del(&sess->hlist);
 #endif
-		ksmbd_session_destroy(sess);
+			ksmbd_session_destroy(sess);
+			continue;
+		}
 	}
 	up_write(&conn->session_lock);
+	up_write(&sessions_table_lock);
 }
 
 int ksmbd_session_register(struct ksmbd_conn *conn,
@@ -219,96 +218,105 @@ int ksmbd_session_register(struct ksmbd_conn *conn,
 	sess->dialect = conn->dialect;
 	memcpy(sess->ClientGUID, conn->ClientGUID, SMB2_CLIENT_GUID_SIZE);
 	ksmbd_expire_session(conn);
-
-	down_write(&conn->session_lock);
-	list_add(&sess->sessions_list, &conn->sessions);
-	up_write(&conn->session_lock);
-
-	return 0;
+	return xa_err(xa_store(&conn->sessions, sess->id, sess, KSMBD_DEFAULT_GFP));
 }
 
 static int ksmbd_chann_del(struct ksmbd_conn *conn, struct ksmbd_session *sess)
 {
 	struct channel *chann;
 
-	list_for_each_entry(chann, &sess->ksmbd_chann_list, list) {
-		if (chann->conn != conn)
-			continue;
+	chann = xa_erase(&sess->ksmbd_chann_list, (long)conn);
+	if (!chann)
+		return -ENOENT;
 
-		list_del_init(&chann->list);
-		kfree(chann);
-		return 0;
-	}
-
-	return -ENOENT;
+	kfree(chann);
+	return 0;
 }
 
 void ksmbd_sessions_deregister(struct ksmbd_conn *conn)
 {
 	struct ksmbd_session *sess;
-	struct ksmbd_session *tmp;
+	unsigned long id;
 
 	down_write(&sessions_table_lock);
 	if (conn->binding) {
 		int bkt;
-		struct hlist_node *tmp_hlist;
+		struct hlist_node *tmp;
 
-		hash_for_each_safe(sessions_table, bkt, tmp_hlist, sess, hlist) {
+		hash_for_each_safe(sessions_table, bkt, tmp, sess, hlist) {
 			if (!ksmbd_chann_del(conn, sess) &&
-			    list_empty(&sess->ksmbd_chann_list)) {
+			    xa_empty(&sess->ksmbd_chann_list)) {
 #ifdef CONFIG_SMB_INSECURE_SERVER
 				if (hash_hashed(&sess->hlist))
 					hash_del(&sess->hlist);
 #else
 				hash_del(&sess->hlist);
 #endif
-				ksmbd_session_destroy(sess);
+				down_write(&conn->session_lock);
+				xa_erase(&conn->sessions, sess->id);
+				up_write(&conn->session_lock);
+				if (atomic_dec_and_test(&sess->refcnt))
+					ksmbd_session_destroy(sess);
 			}
 		}
 	}
-	up_write(&sessions_table_lock);
 
 	down_write(&conn->session_lock);
-	list_for_each_entry_safe(sess, tmp, &conn->sessions, sessions_list) {
+	ksmbd_xa_for_each(&conn->sessions, id, sess) {
+		unsigned long chann_id;
 		struct channel *chann;
 
-		list_for_each_entry(chann, &sess->ksmbd_chann_list, list) {
+		ksmbd_xa_for_each(&sess->ksmbd_chann_list, chann_id, chann) {
 			if (chann->conn != conn)
 				ksmbd_conn_set_exiting(chann->conn);
 		}
 
 		ksmbd_chann_del(conn, sess);
-		if (list_empty(&sess->ksmbd_chann_list)) {
-			list_del_init(&sess->sessions_list);
+		if (xa_empty(&sess->ksmbd_chann_list)) {
+			xa_erase(&conn->sessions, sess->id);
 #ifdef CONFIG_SMB_INSECURE_SERVER
 			if (hash_hashed(&sess->hlist))
 				hash_del(&sess->hlist);
 #else
 			hash_del(&sess->hlist);
 #endif
-			ksmbd_session_destroy(sess);
+			if (atomic_dec_and_test(&sess->refcnt))
+				ksmbd_session_destroy(sess);
 		}
 	}
 	up_write(&conn->session_lock);
+	up_write(&sessions_table_lock);
 }
 
-struct ksmbd_session *ksmbd_session_lookup(struct ksmbd_conn *conn,
-					    unsigned long long id)
+bool is_ksmbd_session_in_connection(struct ksmbd_conn *conn,
+				   unsigned long long id)
 {
 	struct ksmbd_session *sess;
 
 	down_read(&conn->session_lock);
-	list_for_each_entry(sess, &conn->sessions, sessions_list) {
-		if (sess->id != id)
-			continue;
-
-		sess->last_active = jiffies;
+	sess = xa_load(&conn->sessions, id);
+	if (sess) {
 		up_read(&conn->session_lock);
-		return sess;
+		return true;
 	}
 	up_read(&conn->session_lock);
 
-	return NULL;
+	return false;
+}
+
+struct ksmbd_session *ksmbd_session_lookup(struct ksmbd_conn *conn,
+					   unsigned long long id)
+{
+	struct ksmbd_session *sess;
+
+	down_read(&conn->session_lock);
+	sess = xa_load(&conn->sessions, id);
+	if (sess) {
+		sess->last_active = jiffies;
+		ksmbd_user_session_get(sess);
+	}
+	up_read(&conn->session_lock);
+	return sess;
 }
 
 struct ksmbd_session *ksmbd_session_lookup_slowpath(unsigned long long id)
@@ -318,7 +326,7 @@ struct ksmbd_session *ksmbd_session_lookup_slowpath(unsigned long long id)
 	down_read(&sessions_table_lock);
 	sess = __session_lookup(id);
 	if (sess)
-		sess->last_active = jiffies;
+		ksmbd_user_session_get(sess);
 	up_read(&sessions_table_lock);
 
 	return sess;
@@ -337,12 +345,28 @@ struct ksmbd_session *ksmbd_session_lookup_all(struct ksmbd_conn *conn,
 	return sess;
 }
 
+void ksmbd_user_session_get(struct ksmbd_session *sess)
+{
+	atomic_inc(&sess->refcnt);
+}
+
+void ksmbd_user_session_put(struct ksmbd_session *sess)
+{
+	if (!sess)
+		return;
+
+	if (atomic_read(&sess->refcnt) <= 0)
+		WARN_ON(1);
+	else if (atomic_dec_and_test(&sess->refcnt))
+		ksmbd_session_destroy(sess);
+}
+
 struct preauth_session *ksmbd_preauth_session_alloc(struct ksmbd_conn *conn,
 						    u64 sess_id)
 {
 	struct preauth_session *sess;
 
-	sess = kmalloc(sizeof(struct preauth_session), GFP_KERNEL);
+	sess = kmalloc(sizeof(struct preauth_session), KSMBD_DEFAULT_GFP);
 	if (!sess)
 		return NULL;
 
@@ -359,6 +383,7 @@ void destroy_previous_session(struct ksmbd_conn *conn,
 {
 	struct ksmbd_session *prev_sess;
 	struct ksmbd_user *prev_user;
+	int err;
 
 	down_write(&sessions_table_lock);
 	down_write(&conn->session_lock);
@@ -373,8 +398,17 @@ void destroy_previous_session(struct ksmbd_conn *conn,
 	    memcmp(user->passkey, prev_user->passkey, user->passkey_sz))
 		goto out;
 
+	ksmbd_all_conn_set_status(id, KSMBD_SESS_NEED_RECONNECT);
+	err = ksmbd_conn_wait_idle_sess_id(conn, id);
+	if (err) {
+		ksmbd_all_conn_set_status(id, KSMBD_SESS_NEED_SETUP);
+		goto out;
+	}
+
 	ksmbd_destroy_file_table(&prev_sess->file_table);
 	prev_sess->state = SMB2_SESSION_EXPIRED;
+	ksmbd_all_conn_set_status(id, KSMBD_SESS_NEED_SETUP);
+	ksmbd_launch_ksmbd_durable_scavenger();
 out:
 	up_write(&conn->session_lock);
         up_write(&sessions_table_lock);
@@ -425,7 +459,7 @@ static struct ksmbd_session *__session_create(int protocol)
 	struct ksmbd_session *sess;
 	int ret;
 
-	sess = kzalloc(sizeof(struct ksmbd_session), GFP_KERNEL);
+	sess = kzalloc(sizeof(struct ksmbd_session), KSMBD_DEFAULT_GFP);
 	if (!sess)
 		return NULL;
 
@@ -435,13 +469,12 @@ static struct ksmbd_session *__session_create(int protocol)
 	sess->last_active = jiffies;
 	sess->state = SMB2_SESSION_IN_PROGRESS;
 	set_session_flag(sess, protocol);
-	INIT_LIST_HEAD(&sess->tree_conns);
-	INIT_LIST_HEAD(&sess->ksmbd_chann_list);
-	INIT_LIST_HEAD(&sess->rpc_handle_list);
-	INIT_LIST_HEAD(&sess->sessions_list);
+	xa_init(&sess->tree_conns);
+	xa_init(&sess->ksmbd_chann_list);
+	xa_init(&sess->rpc_handle_list);
 	sess->sequence_number = 1;
 	rwlock_init(&sess->tree_conns_lock);
-	init_rwsem(&sess->chann_lock);
+	atomic_set(&sess->refcnt, 2);
 	init_rwsem(&sess->rpc_lock);
 
 	switch (protocol) {

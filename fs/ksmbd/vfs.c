@@ -15,9 +15,6 @@
 #include <linux/writeback.h>
 #include <linux/xattr.h>
 #include <linux/falloc.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 18, 0)
-#include <linux/genhd.h>
-#endif
 #include <linux/fsnotify.h>
 #include <linux/dcache.h>
 #include <linux/slab.h>
@@ -28,6 +25,7 @@
 #include <linux/namei.h>
 #endif
 #include <linux/mount.h>
+#include <linux/splice.h>
 
 #include "glob.h"
 #include "oplock.h"
@@ -95,14 +93,17 @@ int ksmbd_vfs_lock_parent(struct dentry *parent, struct dentry *child)
 	return 0;
 }
 
-static int ksmbd_vfs_path_lookup_locked(struct ksmbd_share_config *share_conf,
-					char *pathname, unsigned int flags,
-					struct path *parent_path,
-					struct path *path)
+static int ksmbd_vfs_path_lookup(struct ksmbd_share_config *share_conf,
+				 char *pathname, unsigned int flags,
+				 struct path *path, bool do_lock)
 {
 	struct qstr last;
-	struct filename *filename;
-	struct path *root_share_path = &share_conf->vfs_path;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
+	struct filename *filename __free(putname) = NULL;
+#else
+	struct filename *filename = NULL;
+#endif
+	const struct path *root_share_path = &share_conf->vfs_path;
 	int err, type;
 	struct dentry *d;
 
@@ -118,56 +119,98 @@ static int ksmbd_vfs_path_lookup_locked(struct ksmbd_share_config *share_conf,
 		return PTR_ERR(filename);
 
 	err = vfs_path_parent_lookup(filename, flags,
-				     parent_path, &last, &type,
+				     path, &last, &type,
 				     root_share_path);
 	if (err) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
 		putname(filename);
+#endif
 		return err;
 	}
 
 	if (unlikely(type != LAST_NORM)) {
-		path_put(parent_path);
+		path_put(path);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
 		putname(filename);
+#endif
 		return -ENOENT;
 	}
 
-	err = mnt_want_write(parent_path->mnt);
-	if (err) {
-		path_put(parent_path);
+	if (do_lock) {
+		err = mnt_want_write(path->mnt);
+		if (err) {
+			path_put(path);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
+			putname(filename);
+#endif
+			return -ENOENT;
+		}
+
+		inode_lock_nested(path->dentry->d_inode, I_MUTEX_PARENT);
+		d = lookup_one_qstr_excl(&last, path->dentry, 0);
+
+		if (!IS_ERR(d)) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 15, 0)
+			if (d_is_negative(d)) {
+				dput(d);
+				inode_unlock(path->dentry->d_inode);
+				mnt_drop_write(path->mnt);
+				path_put(path);
+				putname(filename);
+				return -ENOENT;
+			}
+#endif
+			dput(path->dentry);
+			path->dentry = d;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
+			putname(filename);
+#endif
+			return 0;
+		}
+		inode_unlock(path->dentry->d_inode);
+		mnt_drop_write(path->mnt);
+		path_put(path);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
 		putname(filename);
+#endif
 		return -ENOENT;
 	}
 
-	inode_lock_nested(parent_path->dentry->d_inode, I_MUTEX_PARENT);
-	d = lookup_one_qstr_excl(&last, parent_path->dentry, 0);
-	if (IS_ERR(d))
-		goto err_out;
-
-	if (d_is_negative(d)) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
+	d = lookup_noperm_unlocked(&last, path->dentry);
+#else
+	inode_lock_nested(path->dentry->d_inode, I_MUTEX_PARENT);
+	d = lookup_one_qstr_excl(&last, path->dentry, 0);
+	inode_unlock(path->dentry->d_inode);
+#endif
+	if (!IS_ERR(d) && d_is_negative(d)) {
 		dput(d);
-		goto err_out;
+		d = ERR_PTR(-ENOENT);
 	}
-
+	if (IS_ERR(d)) {
+		path_put(path);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
+		putname(filename);
+#endif
+		return -ENOENT;
+	}
+	dput(path->dentry);
 	path->dentry = d;
-	path->mnt = mntget(parent_path->mnt);
 
 	if (test_share_config_flag(share_conf, KSMBD_SHARE_FLAG_CROSSMNT)) {
 		err = follow_down(path, 0);
 		if (err < 0) {
 			path_put(path);
-			goto err_out;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
+			putname(filename);
+#endif
+			return -ENOENT;
 		}
 	}
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
 	putname(filename);
+#endif
 	return 0;
-
-err_out:
-	inode_unlock(d_inode(parent_path->dentry));
-	mnt_drop_write(parent_path->mnt);
-	path_put(parent_path);
-	putname(filename);
-	return -ENOENT;
 }
 #else
 /**
@@ -384,8 +427,12 @@ int ksmbd_vfs_create(struct ksmbd_work *work, const char *name, umode_t mode)
 	mode |= S_IFREG;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
+	err = vfs_create(mnt_idmap(path.mnt), dentry, mode, NULL);
+#else
 	err = vfs_create(mnt_idmap(path.mnt), d_inode(path.dentry),
 			 dentry, mode, true);
+#endif
 #else
 	err = vfs_create(mnt_user_ns(path.mnt), d_inode(path.dentry),
 			 dentry, mode, true);
@@ -400,7 +447,11 @@ int ksmbd_vfs_create(struct ksmbd_work *work, const char *name, umode_t mode)
 		pr_err("File(%s): creation failed (err:%d)\n", name, err);
 	}
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	end_creating_path(&path, dentry);
+#else
 	done_path_create(&path, dentry);
+#endif
 	return err;
 }
 
@@ -420,8 +471,13 @@ int ksmbd_vfs_mkdir(struct ksmbd_work *work, const char *name, umode_t mode)
 	struct user_namespace *user_ns;
 #endif
 	struct path path;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+	struct dentry *dentry, *d;
+	int err = 0;
+#else
 	struct dentry *dentry;
 	int err;
+#endif
 
 	dentry = ksmbd_vfs_kern_path_create(work, name,
 					    LOOKUP_NO_SYMLINKS | LOOKUP_DIRECTORY,
@@ -440,6 +496,20 @@ int ksmbd_vfs_mkdir(struct ksmbd_work *work, const char *name, umode_t mode)
 	user_ns = mnt_user_ns(path.mnt);
 #endif
 	mode |= S_IFDIR;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+	d = dentry;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
+	dentry = vfs_mkdir(idmap, d_inode(path.dentry), dentry, mode, NULL);
+#else
+	dentry = vfs_mkdir(idmap, d_inode(path.dentry), dentry, mode);
+#endif
+	if (IS_ERR(dentry))
+		err = PTR_ERR(dentry);
+	else if (d_is_negative(dentry))
+		err = -ENOENT;
+	if (!err && dentry != d)
+		ksmbd_vfs_inherit_owner(work, d_inode(path.dentry), d_inode(dentry));
+#else
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
 	err = vfs_mkdir(idmap, d_inode(path.dentry), dentry, mode);
@@ -478,7 +548,12 @@ int ksmbd_vfs_mkdir(struct ksmbd_work *work, const char *name, umode_t mode)
 	}
 
 out_err:
+#endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	end_creating_path(&path, dentry);
+#else
 	done_path_create(&path, dentry);
+#endif
 	if (err)
 		pr_err("mkdir(%s): creation failed (err:%d)\n", name, err);
 	return err;
@@ -551,6 +626,7 @@ static int ksmbd_vfs_stream_read(struct ksmbd_file *fp, char *buf, loff_t *pos,
 
 	if (v_len - *pos < count)
 		count = v_len - *pos;
+	fp->stream.pos = v_len;
 
 	memcpy(buf, &stream_buf[*pos], count);
 
@@ -578,6 +654,9 @@ static int check_lock_range(struct file *filp, loff_t start, loff_t end,
 	struct file_lock_context *ctx = file_inode(filp)->i_flctx;
 #endif
 	int error = 0;
+
+	if (start == end)
+		return 0;
 
 	if (!ctx || list_empty_careful(&ctx->flc_posix))
 		return 0;
@@ -692,10 +771,15 @@ static int ksmbd_vfs_stream_write(struct ksmbd_file *fp, char *buf, loff_t *pos,
 	ksmbd_debug(VFS, "write stream data pos : %llu, count : %zd\n",
 		    *pos, count);
 
+	if (XATTR_SIZE_MAX <= *pos) {
+		pr_err("stream write position %lld is out of bounds\n",	*pos);
+		return -EINVAL;
+	}
+
 	size = *pos + count;
 	if (size > XATTR_SIZE_MAX) {
 		size = XATTR_SIZE_MAX;
-		count = (*pos + count) - XATTR_SIZE_MAX;
+		count = XATTR_SIZE_MAX - *pos;
 	}
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
@@ -714,7 +798,7 @@ static int ksmbd_vfs_stream_write(struct ksmbd_file *fp, char *buf, loff_t *pos,
 	}
 
 	if (v_len < size) {
-		wbuf = kvzalloc(size, GFP_KERNEL);
+		wbuf = kvzalloc(size, KSMBD_DEFAULT_GFP);
 		if (!wbuf) {
 			err = -ENOMEM;
 			goto out;
@@ -741,8 +825,8 @@ static int ksmbd_vfs_stream_write(struct ksmbd_file *fp, char *buf, loff_t *pos,
 				 true);
 	if (err < 0)
 		goto out;
-
-	fp->filp->f_pos = *pos;
+	else
+		fp->stream.pos = size;
 	err = 0;
 out:
 	kvfree(stream_buf);
@@ -770,7 +854,8 @@ int ksmbd_vfs_write(struct ksmbd_work *work, struct ksmbd_file *fp,
 	int err = 0;
 
 	if (work->conn->connection_type) {
-		if (!(fp->daccess & FILE_WRITE_DATA_LE)) {
+		if (!(fp->daccess & (FILE_WRITE_DATA_LE | FILE_APPEND_DATA_LE)) ||
+		    S_ISDIR(file_inode(fp->filp)->i_mode)) {
 			pr_err("no right to write(%pD)\n", fp->filp);
 			err = -EACCES;
 			goto out;
@@ -831,7 +916,8 @@ int ksmbd_vfs_getattr(const struct path *path, struct kstat *stat)
 {
 	int err;
 
-	err = vfs_getattr(path, stat, STATX_BTIME, AT_STATX_SYNC_AS_STAT);
+	err = vfs_getattr(path, stat, STATX_BASIC_STATS | STATX_BTIME,
+			AT_STATX_SYNC_AS_STAT);
 	if (err)
 		pr_err("getattr failed, err %d\n", err);
 	return err;
@@ -1008,7 +1094,11 @@ int ksmbd_vfs_symlink(struct ksmbd_work *work, const char *name,
 	if (ksmbd_override_fsids(work))
 		return -ENOMEM;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	dentry = start_creating_path(AT_FDCWD, symname, &path, 0);
+#else
 	dentry = kern_path_create(AT_FDCWD, symname, &path, 0);
+#endif
 	if (IS_ERR(dentry)) {
 		ksmbd_revert_fsids(work);
 		err = PTR_ERR(dentry);
@@ -1028,7 +1118,11 @@ int ksmbd_vfs_symlink(struct ksmbd_work *work, const char *name,
 	if (err && (err != -EEXIST || err != -ENOSPC))
 		ksmbd_debug(VFS, "failed to create symlink, err %d\n", err);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	end_creating_path(&path, dentry);
+#else
 	done_path_create(&path, dentry);
+#endif
 	ksmbd_revert_fsids(work);
 	return err;
 }
@@ -1104,18 +1198,14 @@ int ksmbd_vfs_readdir_name(struct ksmbd_work *work,
 			   const char *dir_path)
 #endif
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	struct path path, parent_path;
-#else
 	struct path path;
-#endif
 	int rc, file_pathlen, dir_pathlen;
 	char *name;
 
 	dir_pathlen = strlen(dir_path);
 	/* 1 for '/'*/
 	file_pathlen = dir_pathlen +  de_name_len + 1;
-	name = kmalloc(file_pathlen + 1, GFP_KERNEL);
+	name = kmalloc(file_pathlen + 1, KSMBD_DEFAULT_GFP);
 	if (!name)
 		return -ENOMEM;
 
@@ -1124,12 +1214,7 @@ int ksmbd_vfs_readdir_name(struct ksmbd_work *work,
 	memcpy(name + dir_pathlen + 1, de_name, de_name_len);
 	name[file_pathlen] = '\0';
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	rc = ksmbd_vfs_kern_path_locked(work, name, LOOKUP_NO_SYMLINKS,
-					&parent_path, &path, true);
-#else
 	rc = ksmbd_vfs_kern_path(work, name, LOOKUP_NO_SYMLINKS, &path, 1);
-#endif
 	if (rc) {
 		pr_err("lookup failed: %s [%d]\n", name, rc);
 		kfree(name);
@@ -1144,11 +1229,7 @@ int ksmbd_vfs_readdir_name(struct ksmbd_work *work,
 #endif
 				    path.dentry,
 				    ksmbd_kstat);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	ksmbd_vfs_kern_path_unlock(&parent_path, &path);
-#else
 	path_put(&path);
-#endif
 	kfree(name);
 	return 0;
 }
@@ -1203,7 +1284,11 @@ int ksmbd_vfs_remove_file(struct ksmbd_work *work, const struct path *path)
 
 	idmap = mnt_idmap(path->mnt);
 	if (S_ISDIR(d_inode(path->dentry)->i_mode)) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
+		err = vfs_rmdir(idmap, d_inode(parent), path->dentry, NULL);
+#else
 		err = vfs_rmdir(idmap, d_inode(parent), path->dentry);
+#endif
 		if (err && err != -ENOTEMPTY)
 			ksmbd_debug(VFS, "rmdir failed, err %d\n", err);
 	} else {
@@ -1361,7 +1446,11 @@ int ksmbd_vfs_link(struct ksmbd_work *work, const char *oldname,
 		ksmbd_debug(VFS, "vfs_link failed err %d\n", err);
 
 out3:
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	end_creating_path(&newpath, dentry);
+#else
 	done_path_create(&newpath, dentry);
+#endif
 out2:
 	path_put(&oldpath);
 out1:
@@ -1383,6 +1472,9 @@ int ksmbd_vfs_rename(struct ksmbd_work *work, const struct path *old_path,
 	struct ksmbd_file *parent_fp;
 	int new_type;
 	int err, lookup_flags = LOOKUP_NO_SYMLINKS;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+	int target_lookup_flags = LOOKUP_RENAME_TARGET | LOOKUP_CREATE;
+#endif
 
 	if (ksmbd_override_fsids(work))
 		return -ENOMEM;
@@ -1392,6 +1484,16 @@ int ksmbd_vfs_rename(struct ksmbd_work *work, const struct path *old_path,
 		err = PTR_ERR(to);
 		goto revert_fsids;
 	}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+	/*
+	 * explicitly handle file overwrite case, for compatibility with
+	 * filesystems that may not support rename flags (e.g: fuse)
+	 */
+	if (flags & RENAME_NOREPLACE)
+		target_lookup_flags |= LOOKUP_EXCL;
+	flags &= ~(RENAME_NOREPLACE);
+#endif
 
 retry:
 	err = vfs_path_parent_lookup(to, lookup_flags | LOOKUP_BENEATH,
@@ -1432,8 +1534,13 @@ retry:
 		ksmbd_fd_put(work, parent_fp);
 	}
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+	new_dentry = lookup_one_qstr_excl(&new_last, new_path.dentry,
+					  lookup_flags | target_lookup_flags);
+#else
 	new_dentry = lookup_one_qstr_excl(&new_last, new_path.dentry,
 					  lookup_flags | LOOKUP_RENAME_TARGET);
+#endif
 	if (IS_ERR(new_dentry)) {
 		err = PTR_ERR(new_dentry);
 		goto out3;
@@ -1444,6 +1551,7 @@ retry:
 		goto out4;
 	}
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 15, 0)
 	/*
 	 * explicitly handle file overwrite case, for compatibility with
 	 * filesystems that may not support rename flags (e.g: fuse)
@@ -1453,6 +1561,7 @@ retry:
 		goto out4;
 	}
 	flags &= ~(RENAME_NOREPLACE);
+#endif
 
 	if (old_child == trap) {
 		err = -EINVAL;
@@ -1464,11 +1573,25 @@ retry:
 		goto out4;
 	}
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	rd.mnt_idmap		= mnt_idmap(old_path->mnt),
+#else
 	rd.old_mnt_idmap	= mnt_idmap(old_path->mnt),
+#endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+	rd.old_parent		= old_parent,
+#else
 	rd.old_dir		= d_inode(old_parent),
+#endif
 	rd.old_dentry		= old_child,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 	rd.new_mnt_idmap	= mnt_idmap(new_path.mnt),
+#endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+	rd.new_parent		= new_path.dentry,
+#else
 	rd.new_dir		= new_path.dentry->d_inode,
+#endif
 	rd.new_dentry		= new_dentry,
 	rd.flags		= flags,
 	rd.delegated_inode	= NULL,
@@ -1742,7 +1865,7 @@ int ksmbd_vfs_truncate(struct ksmbd_work *work,
 		if (size < inode->i_size) {
 			err = check_lock_range(filp, size,
 					       inode->i_size - 1, WRITE);
-		} else {
+		} else if (size > inode->i_size) {
 			err = check_lock_range(filp, inode->i_size,
 					       size - 1, WRITE);
 		}
@@ -1775,7 +1898,7 @@ ssize_t ksmbd_vfs_listxattr(struct dentry *dentry, char **list)
 	if (size <= 0)
 		return size;
 
-	vlist = kvzalloc(size, GFP_KERNEL);
+	vlist = kvzalloc(size, KSMBD_DEFAULT_GFP);
 	if (!vlist)
 		return -ENOMEM;
 
@@ -1841,7 +1964,7 @@ ssize_t ksmbd_vfs_getxattr(struct user_namespace *user_ns,
 	if (xattr_len < 0)
 		return xattr_len;
 
-	buf = kmalloc(xattr_len + 1, GFP_KERNEL);
+	buf = kmalloc(xattr_len + 1, KSMBD_DEFAULT_GFP);
 	if (!buf)
 		return -ENOMEM;
 
@@ -1973,7 +2096,11 @@ struct dentry *ksmbd_vfs_kern_path_create(struct ksmbd_work *work,
 	if (!abs_name)
 		return ERR_PTR(-ENOMEM);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	dent = start_creating_path(AT_FDCWD, abs_name, path, flags);
+#else
 	dent = kern_path_create(AT_FDCWD, abs_name, path, flags);
+#endif
 	kfree(abs_name);
 	return dent;
 }
@@ -2017,7 +2144,7 @@ int ksmbd_vfs_remove_acl_xattrs(struct user_namespace *user_ns,
 			err = vfs_remove_acl(user_ns, path->dentry, name);
 #endif
 #else
-			err = ksmbd_vfs_remove_xattr(user_ns, path, name);
+			err = ksmbd_vfs_remove_xattr(user_ns, path, name, false);
 #endif
 			if (err)
 				ksmbd_debug(SMB,
@@ -2055,9 +2182,9 @@ int ksmbd_vfs_remove_sd_xattrs(struct user_namespace *user_ns,
 
 		if (!strncmp(name, XATTR_NAME_SD, XATTR_NAME_SD_LEN)) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
-			err = ksmbd_vfs_remove_xattr(idmap, path, name);
+			err = ksmbd_vfs_remove_xattr(idmap, path, name, true);
 #else
-			err = ksmbd_vfs_remove_xattr(user_ns, path, name);
+			err = ksmbd_vfs_remove_xattr(user_ns, path, name, true);
 #endif
 			if (err)
 				ksmbd_debug(SMB, "remove xattr failed : %s\n", name);
@@ -2095,7 +2222,7 @@ static struct xattr_smb_acl *ksmbd_vfs_make_xattr_posix_acl(struct user_namespac
 
 	smb_acl = kzalloc(sizeof(struct xattr_smb_acl) +
 			  sizeof(struct xattr_acl_entry) * posix_acls->a_count,
-			  GFP_KERNEL);
+			  KSMBD_DEFAULT_GFP);
 	if (!smb_acl)
 		goto out;
 
@@ -2502,13 +2629,16 @@ int ksmbd_vfs_remove_xattr(struct mnt_idmap *idmap,
 #else
 int ksmbd_vfs_remove_xattr(struct user_namespace *user_ns,
 #endif
-			   const struct path *path, char *attr_name)
+			   const struct path *path, char *attr_name,
+			   bool get_write)
 {
 	int err;
 
-	err = mnt_want_write(path->mnt);
-	if (err)
-		return err;
+	if (get_write == true) {
+		err = mnt_want_write(path->mnt);
+		if (err)
+			return err;
+	}
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
@@ -2519,7 +2649,8 @@ int ksmbd_vfs_remove_xattr(struct user_namespace *user_ns,
 #else
 	err = vfs_removexattr(path->dentry, attr_name);
 #endif
-	mnt_drop_write(path->mnt);
+	if (get_write == true)
+		mnt_drop_write(path->mnt);
 
 	return err;
 }
@@ -2542,7 +2673,11 @@ int ksmbd_vfs_unlink(struct file *filp)
 	dget(dentry);
 
 	if (S_ISDIR(d_inode(dentry)->i_mode))
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
+		err = vfs_rmdir(idmap, d_inode(dir), dentry, NULL);
+#else
 		err = vfs_rmdir(idmap, d_inode(dir), dentry);
+#endif
 	else
 		err = vfs_unlink(idmap, d_inode(dir), dentry, NULL);
 
@@ -2658,6 +2793,12 @@ err_out:
 }
 #endif
 
+static inline bool ksmbd_is_dot_dotdot(const char *name, size_t len)
+{
+	return len && unlikely(name[0] == '.') &&
+		(len == 1 || (len == 2 && name[1] == '.'));
+}
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
 static bool __dir_empty(struct dir_context *ctx, const char *name, int namlen,
 #else
@@ -2668,12 +2809,13 @@ static int __dir_empty(struct dir_context *ctx, const char *name, int namlen,
 	struct ksmbd_readdir_data *buf;
 
 	buf = container_of(ctx, struct ksmbd_readdir_data, ctx);
-	buf->dirent_count++;
+	if (!ksmbd_is_dot_dotdot(name, namlen))
+		buf->dirent_count++;
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
-	return buf->dirent_count <= 2;
+	return !buf->dirent_count;
 #else
-	if (buf->dirent_count > 2)
+	if (buf->dirent_count)
 		return -ENOTEMPTY;
 	return 0;
 #endif
@@ -2696,7 +2838,7 @@ int ksmbd_vfs_empty_dir(struct ksmbd_file *fp)
 	readdir_data.dirent_count = 0;
 
 	err = iterate_dir(fp->filp, &readdir_data.ctx);
-	if (readdir_data.dirent_count > 2)
+	if (readdir_data.dirent_count)
 		err = -ENOTEMPTY;
 	else
 		err = 0;
@@ -2733,7 +2875,7 @@ static int __caseless_lookup(struct dir_context *ctx, const char *name,
 	if (cmp < 0)
 		cmp = strncasecmp((char *)buf->private, name, namlen);
 	if (!cmp) {
-		memcpy((char *)buf->private, name, namlen);
+		memcpy((char *)buf->private, name, buf->used);
 		buf->dirent_count = 1;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
 		return false;
@@ -2783,109 +2925,115 @@ static int ksmbd_vfs_lookup_in_dir(const struct path *dir, char *name,
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-/**
- * ksmbd_vfs_kern_path_locked() - lookup a file and get path info
- * @work:	work
- * @name:		file path that is relative to share
- * @flags:		lookup flags
- * @parent_path:	if lookup succeed, return parent_path info
- * @path:		if lookup succeed, return path info
- * @caseless:	caseless filename lookup
- *
- * Return:	0 on success, otherwise error
- */
-int ksmbd_vfs_kern_path_locked(struct ksmbd_work *work, char *name,
-			       unsigned int flags, struct path *parent_path,
-			       struct path *path, bool caseless)
+static
+int __ksmbd_vfs_kern_path(struct ksmbd_work *work, char *filepath,
+			  unsigned int flags,
+			  struct path *path, bool caseless, bool do_lock)
 {
 	struct ksmbd_share_config *share_conf = work->tcon->share_conf;
+	struct path parent_path;
+	size_t path_len, remain_len;
 	int err;
 
-	err = ksmbd_vfs_path_lookup_locked(share_conf, name, flags, parent_path,
-					   path);
-	if (!err)
-		return 0;
+retry:
+	err = ksmbd_vfs_path_lookup(share_conf, filepath, flags, path, do_lock);
+	if (!err || !caseless)
+		return err;
 
-	if (caseless) {
-		char *filepath;
-		size_t path_len, remain_len;
+	path_len = strlen(filepath);
+	remain_len = path_len;
 
-		filepath = kstrdup(name, GFP_KERNEL);
-		if (!filepath)
-			return -ENOMEM;
+	parent_path = share_conf->vfs_path;
+	path_get(&parent_path);
 
-		path_len = strlen(filepath);
-		remain_len = path_len;
+	while (d_can_lookup(parent_path.dentry)) {
+		char *filename = filepath + path_len - remain_len;
+		char *next = strchrnul(filename, '/');
+		size_t filename_len = next - filename;
+		bool is_last = !next[0];
 
-		*parent_path = share_conf->vfs_path;
-		path_get(parent_path);
+		if (filename_len == 0)
+			break;
 
-		while (d_can_lookup(parent_path->dentry)) {
-			char *filename = filepath + path_len - remain_len;
-			char *next = strchrnul(filename, '/');
-			size_t filename_len = next - filename;
-			bool is_last = !next[0];
-
-			if (filename_len == 0)
-				break;
-
-			err = ksmbd_vfs_lookup_in_dir(parent_path, filename,
-						      filename_len,
-						      work->conn->um);
-			if (err)
-				goto out2;
-
-			next[0] = '\0';
-
-			err = vfs_path_lookup(share_conf->vfs_path.dentry,
-					      share_conf->vfs_path.mnt,
-					      filepath,
-					      flags,
-					      path);
-			if (err)
-				goto out2;
-			else if (is_last)
-				goto out1;
-			path_put(parent_path);
-			*parent_path = *path;
-
-			next[0] = '/';
-			remain_len -= filename_len + 1;
+		err = ksmbd_vfs_lookup_in_dir(&parent_path, filename,
+					      filename_len,
+					      work->conn->um);
+		path_put(&parent_path);
+		if (err)
+			goto out;
+		if (is_last) {
+			caseless = false;
+			goto retry;
 		}
+		next[0] = '\0';
 
-		err = -EINVAL;
-out2:
-		path_put(parent_path);
-out1:
-		kfree(filepath);
+		err = vfs_path_lookup(share_conf->vfs_path.dentry,
+				      share_conf->vfs_path.mnt,
+				      filepath,
+				      flags,
+				      &parent_path);
+		next[0] = '/';
+		if (err)
+			goto out;
+
+		remain_len -= filename_len + 1;
 	}
 
-	if (!err) {
-		err = mnt_want_write(parent_path->mnt);
-		if (err) {
-			path_put(path);
-			path_put(parent_path);
-			return err;
-		}
-
-		err = ksmbd_vfs_lock_parent(parent_path->dentry, path->dentry);
-		if (err) {
-			mnt_drop_write(parent_path->mnt);
-			path_put(parent_path);
-			path_put(path);
-		}
-	}
+	err = -EINVAL;
+	path_put(&parent_path);
+out:
 	return err;
 }
 
-void ksmbd_vfs_kern_path_unlock(struct path *parent_path, struct path *path)
+/**
+ * ksmbd_vfs_kern_path() - lookup a file and get path info
+ * @work:		work
+ * @filepath:		file path that is relative to share
+ * @flags:		lookup flags
+ * @path:		if lookup succeed, return path info
+ * @caseless:	caseless filename lookup
+ *
+ * Perform the lookup, possibly crossing over any mount point.
+ * On return no locks will be held and write-access to filesystem
+ * won't have been checked.
+ * Return:	0 if file was found, otherwise error
+ */
+int ksmbd_vfs_kern_path(struct ksmbd_work *work, char *filepath,
+			unsigned int flags,
+			struct path *path, bool caseless)
 {
-	inode_unlock(d_inode(parent_path->dentry));
-	mnt_drop_write(parent_path->mnt);
-	path_put(path);
-	path_put(parent_path);
+	return __ksmbd_vfs_kern_path(work, filepath, flags, path,
+				     caseless, false);
 }
 
+/**
+ * ksmbd_vfs_kern_path_locked() - lookup a file and get path info
+ * @work:		work
+ * @filepath:		file path that is relative to share
+ * @flags:		lookup flags
+ * @path:		if lookup succeed, return path info
+ * @caseless:	caseless filename lookup
+ *
+ * Perform the lookup, but don't cross over any mount point.
+ * On return the parent of path->dentry will be locked and write-access to
+ * filesystem will have been gained.
+ * Return:	0 on if file was found, otherwise error
+ */
+int ksmbd_vfs_kern_path_locked(struct ksmbd_work *work, char *filepath,
+			       unsigned int flags,
+			       struct path *path, bool caseless)
+{
+	return __ksmbd_vfs_kern_path(work, filepath, flags, path,
+				     caseless, true);
+}
+
+void ksmbd_vfs_kern_path_unlock(const struct path *path)
+{
+	/* While lock is still held, ->d_parent is safe */
+	inode_unlock(d_inode(path->dentry->d_parent));
+	mnt_drop_write(path->mnt);
+	path_put(path);
+}
 #else
 /**
  * ksmbd_vfs_kern_path() - lookup a file and get path info
@@ -2917,7 +3065,7 @@ int ksmbd_vfs_kern_path(struct ksmbd_work *work, char *name,
 		struct path parent;
 		size_t path_len, remain_len;
 
-		filepath = kstrdup(name, GFP_KERNEL);
+		filepath = kstrdup(name, KSMBD_DEFAULT_GFP);
 		if (!filepath)
 			return -ENOMEM;
 
@@ -2990,7 +3138,7 @@ int ksmbd_vfs_kern_path(struct ksmbd_work *work, char *name,
 		struct path parent;
 		size_t path_len, remain_len;
 
-		filepath = kstrdup(abs_name, GFP_KERNEL);
+		filepath = kstrdup(abs_name, KSMBD_DEFAULT_GFP);
 		if (!filepath) {
 			err = -ENOMEM;
 			goto free_abs_name;
@@ -3186,7 +3334,7 @@ int ksmbd_vfs_xattr_stream_name(char *stream_name, char **xattr_stream_name,
 	else
 		type = ":$DATA";
 
-	buf = kasprintf(GFP_KERNEL, "%s%s%s",
+	buf = kasprintf(KSMBD_DEFAULT_GFP, "%s%s%s",
 			XATTR_NAME_STREAM, stream_name,	type);
 	if (!buf)
 		return -ENOMEM;
@@ -3254,7 +3402,18 @@ int ksmbd_vfs_copy_file_ranges(struct ksmbd_work *work,
 		if (src_off + len > src_file_size)
 			return -E2BIG;
 
-		ret = vfs_copy_file_range(src_fp->filp, src_off,
+		/*
+		 * vfs_copy_file_range does not allow overlapped copying
+		 * within the same file.
+		 */
+		if (file_inode(src_fp->filp) == file_inode(dst_fp->filp) &&
+				dst_off + len > src_off &&
+				dst_off < src_off + len)
+			ret = do_splice_direct(src_fp->filp, &src_off,
+					dst_fp->filp, &dst_off,
+					min_t(size_t, len, MAX_RW_COUNT), 0);
+		else
+			ret = vfs_copy_file_range(src_fp->filp, src_off,
 					  dst_fp->filp, dst_off, len, 0);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 0)
 		if (ret == -EOPNOTSUPP || ret == -EXDEV)
@@ -3310,10 +3469,10 @@ void ksmbd_vfs_posix_lock_unblock(struct file_lock *flock)
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
 int ksmbd_vfs_set_init_posix_acl(struct mnt_idmap *idmap,
-				 struct path *path)
+				 const struct path *path)
 #else
 int ksmbd_vfs_set_init_posix_acl(struct user_namespace *user_ns,
-				 struct path *path)
+				 const struct path *path)
 #endif
 {
 	struct posix_acl_state acl_state;
@@ -3342,7 +3501,7 @@ int ksmbd_vfs_set_init_posix_acl(struct user_namespace *user_ns,
 		acl_state.group.allow;
 	acl_state.mask.allow = 0x07;
 
-	acls = posix_acl_alloc(6, GFP_KERNEL);
+	acls = posix_acl_alloc(6, KSMBD_DEFAULT_GFP);
 	if (!acls) {
 		free_acl_state(&acl_state);
 		return -ENOMEM;
@@ -3392,10 +3551,10 @@ int ksmbd_vfs_set_init_posix_acl(struct user_namespace *user_ns,
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
 int ksmbd_vfs_inherit_posix_acl(struct mnt_idmap *idmap,
-				struct path *path, struct inode *parent_inode)
+				const struct path *path, struct inode *parent_inode)
 #else
 int ksmbd_vfs_inherit_posix_acl(struct user_namespace *user_ns,
-				struct path *path, struct inode *parent_inode)
+				const struct path *path, struct inode *parent_inode)
 #endif
 {
 	struct posix_acl *acls;
