@@ -7,6 +7,7 @@
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/dma-mapping.h>
 
 struct dma_coherent_mem {
@@ -345,11 +346,19 @@ int dma_mmap_from_global_coherent(struct vm_area_struct *vma, void *vaddr,
 
 static struct reserved_mem *dma_reserved_default_memory __initdata;
 
+static DEFINE_MUTEX(rmem_dma_mutex);
+
 static int rmem_dma_device_init(struct reserved_mem *rmem, struct device *dev)
 {
-	struct dma_coherent_mem *mem = rmem->priv;
+	struct dma_coherent_mem *mem;
 	int ret;
 
+	/*
+	 * Multiple devices can share the same pool and may be probed
+	 * concurrently, so serialize the initialization of rmem->priv.
+	 */
+	mutex_lock(&rmem_dma_mutex);
+	mem = rmem->priv;
 	if (!mem) {
 		ret = dma_init_coherent_memory(rmem->base, rmem->base,
 					       rmem->size,
@@ -357,11 +366,13 @@ static int rmem_dma_device_init(struct reserved_mem *rmem, struct device *dev)
 		if (ret) {
 			pr_err("Reserved memory: failed to init DMA memory pool at %pa, size %ld MiB\n",
 				&rmem->base, (unsigned long)rmem->size / SZ_1M);
+			mutex_unlock(&rmem_dma_mutex);
 			return ret;
 		}
 	}
 	mem->use_dev_dma_pfn_offset = true;
 	rmem->priv = mem;
+	mutex_unlock(&rmem_dma_mutex);
 	dma_assign_coherent_memory(dev, mem);
 	return 0;
 }
