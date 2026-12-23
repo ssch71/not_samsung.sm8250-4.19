@@ -893,6 +893,11 @@ static void send_file_work(struct work_struct *data)
 			r = ret;
 			break;
 		}
+		/* the file got shorter, there is nothing left to send */
+		if (ret == 0 && xfer > hdr_size) {
+			r = -EIO;
+			break;
+		}
 
 		xfer = ret + hdr_size;
 		dev->perf[dev->dbg_read_index].vfs_rtime =
