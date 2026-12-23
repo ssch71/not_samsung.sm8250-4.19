@@ -468,6 +468,9 @@ static int fslog_print_all(struct fslog_data *fl_data, char __user *buf, int siz
 				len += textlen;
 			spin_lock_irq(fslog_spinlock);
 
+			if (len < 0)
+				break;
+
 			if (seq < fslog_seq->fslog_first_seq) {
 				/* messages are gone, move to next one */
 				seq = fslog_seq->fslog_first_seq;
@@ -510,9 +513,12 @@ static int do_fslog(int type, struct fslog_data *fl_data, char __user *buf, int 
 
 		error = fslog_print_all(fl_data, buf, len);
 		if (error == 0) {
+			/* a sequence number and its index only make sense together */
+			spin_lock_irq(&fl_data->fslog_spinlock);
 			fslog_seq->fslog_clear_seq = fslog_seq->fslog_first_seq;
 			fslog_seq->fslog_clear_idx = fslog_seq->fslog_first_idx;
 			fslog_seq->fslog_end_seq = -1;
+			spin_unlock_irq(&fl_data->fslog_spinlock);
 		}
 
 		break;
@@ -579,7 +585,9 @@ out:
 
 static int vfslog(struct fslog_data *fl_data, const char *fmt, va_list args)
 {
+	/* shared by all logs, which have a lock each */
 	static char textbuf[FSLOG_BUF_LINE_MAX];
+	static DEFINE_SPINLOCK(textbuf_lock);
 	char *text = textbuf;
 	size_t text_len;
 	unsigned long flags;
@@ -590,6 +598,7 @@ static int vfslog(struct fslog_data *fl_data, const char *fmt, va_list args)
 	local_irq_save(flags);
 
 	spin_lock(fslog_spinlock);
+	spin_lock(&textbuf_lock);
 
 	text_len = vscnprintf(text, sizeof(textbuf), fmt, args);
 
@@ -602,6 +611,7 @@ static int vfslog(struct fslog_data *fl_data, const char *fmt, va_list args)
 
 	printed_len += text_len;
 
+	spin_unlock(&textbuf_lock);
 	spin_unlock(fslog_spinlock);
 	local_irq_restore(flags);
 
