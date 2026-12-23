@@ -7162,6 +7162,7 @@ static void ss_vrr_event_work(struct work_struct *work)
 		container_of(work, struct samsung_display_driver_data, vrr_event_work);
 	struct vrr_info *vrr = NULL;
 	struct panel_dms_data dms_data;
+	static char last_vrr_mode[16];
 	char vrr_mode[16];
 
         if (IS_ERR_OR_NULL(vdd)) {
@@ -7173,9 +7174,13 @@ static void ss_vrr_event_work(struct work_struct *work)
 	if (vrr->param_update) {
 		snprintf(vrr_mode, sizeof(vrr_mode), "%dX%d:%s\n",
 			vrr->adjusted_h_active, vrr->adjusted_v_active, vrr->adjusted_sot_hs_mode ? "HS" : "NOR");
-		if(!sec_set_param(param_index_VrrStatus, &vrr_mode)) {
-			LCD_ERR("Fail to set vrr_mode param\n");
-			return;
+		/* do not wear the param partition with the value it already has */
+		if (strcmp(vrr_mode, last_vrr_mode)) {
+			if (!sec_set_param(param_index_VrrStatus, &vrr_mode)) {
+				LCD_ERR("Fail to set vrr_mode param\n");
+				return;
+			}
+			strlcpy(last_vrr_mode, vrr_mode, sizeof(last_vrr_mode));
 		}
 		LCD_DEBUG(" fps(%d) / vrr_mode = %s\n", vrr->adjusted_refresh_rate, vrr_mode);
 	}
