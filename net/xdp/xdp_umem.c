@@ -236,8 +236,7 @@ void xdp_put_umem(struct xdp_umem *umem)
 static int xdp_umem_pin_pages(struct xdp_umem *umem)
 {
 	unsigned int gup_flags = FOLL_WRITE;
-	long npgs;
-	int err;
+	long npgs, i;
 
 	umem->pgs = kcalloc(umem->npgs, sizeof(*umem->pgs),
 			    GFP_KERNEL | __GFP_NOWARN);
@@ -249,23 +248,16 @@ static int xdp_umem_pin_pages(struct xdp_umem *umem)
 			      gup_flags, &umem->pgs[0], NULL);
 	mmap_write_unlock(current->mm);
 
-	if (npgs != umem->npgs) {
-		if (npgs >= 0) {
-			umem->npgs = npgs;
-			err = -ENOMEM;
-			goto out_pin;
-		}
-		err = npgs;
-		goto out_pgs;
-	}
-	return 0;
+	if (npgs == umem->npgs)
+		return 0;
 
-out_pin:
-	xdp_umem_unpin_pages(umem);
-out_pgs:
+	for (i = 0; i < npgs; i++)
+		put_page(umem->pgs[i]);
+
 	kfree(umem->pgs);
 	umem->pgs = NULL;
-	return err;
+
+	return npgs < 0 ? npgs : -ENOMEM;
 }
 
 static int xdp_umem_account_pages(struct xdp_umem *umem)

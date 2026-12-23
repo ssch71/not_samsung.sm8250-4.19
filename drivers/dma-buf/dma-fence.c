@@ -148,6 +148,8 @@ int dma_fence_signal_locked(struct dma_fence *fence)
 	list_replace(&fence->cb_list, &cb_list);
 
 	fence->timestamp = ktime_get();
+	/* pairs with the smp_rmb() before fence->timestamp is read */
+	smp_mb__before_atomic();
 	set_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &fence->flags);
 	trace_dma_fence_signaled(fence);
 

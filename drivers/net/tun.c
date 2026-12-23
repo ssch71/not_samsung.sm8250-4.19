@@ -782,7 +782,7 @@ static void __tun_detach(struct tun_file *tfile, bool clean)
 		}
 
 		synchronize_net();
-		tun_flow_delete_by_queue(tun, tun->numqueues + 1);
+		tun_flow_delete_by_queue(tun, tun->numqueues);
 		/* Drop read queue */
 		tun_queue_purge(tfile);
 		tun_set_real_num_queues(tun);
@@ -1585,6 +1585,12 @@ static struct sk_buff *tun_napi_alloc_frags(struct tun_file *tfile,
 	local_bh_enable();
 	if (!skb)
 		return ERR_PTR(-ENOMEM);
+
+	/* An skb recycled by napi_reuse_skb() keeps the protocol of a
+	 * previous frame. eth_type_trans() sets it after the virtio
+	 * header checks, which must not see a stale one.
+	 */
+	skb->protocol = 0;
 
 	linear = iov_iter_single_seg_count(it);
 	err = __skb_grow(skb, linear);
@@ -3554,6 +3560,7 @@ static int tun_chr_close(struct inode *inode, struct file *file)
 {
 	struct tun_file *tfile = file->private_data;
 
+	WRITE_ONCE(tfile->socket.file, NULL);
 	tun_detach(tfile, true);
 
 	return 0;

@@ -2459,7 +2459,6 @@ struct link_key *__hci_add_link_key(struct hci_dev *hdev, struct hci_conn *conn,
 		key = kzalloc(sizeof(*key), GFP_KERNEL);
 		if (!key)
 			return NULL;
-		list_add_rcu(&key->list, &hdev->link_keys);
 	}
 
 	BT_DBG("%s key for %pMR type %u", hdev->name, bdaddr, type);
@@ -2482,6 +2481,9 @@ struct link_key *__hci_add_link_key(struct hci_dev *hdev, struct hci_conn *conn,
 		key->type = old_key_type;
 	else
 		key->type = type;
+
+	if (!old_key)
+		list_add_rcu(&key->list, &hdev->link_keys);
 
 	if (persistent)
 		*persistent = hci_persistent_key(hdev, conn, type,
@@ -2524,7 +2526,6 @@ struct smp_ltk *hci_add_ltk(struct hci_dev *hdev, bdaddr_t *bdaddr,
 		key = kzalloc(sizeof(*key), GFP_KERNEL);
 		if (!key)
 			return NULL;
-		list_add_rcu(&key->list, &hdev->long_term_keys);
 	}
 
 	bacpy(&key->bdaddr, bdaddr);
@@ -2535,6 +2536,9 @@ struct smp_ltk *hci_add_ltk(struct hci_dev *hdev, bdaddr_t *bdaddr,
 	key->rand = rand;
 	key->enc_size = enc_size;
 	key->type = type;
+
+	if (!old_key)
+		list_add_rcu(&key->list, &hdev->long_term_keys);
 
 	return key;
 }
@@ -2914,6 +2918,9 @@ int hci_add_adv_instance(struct hci_dev *hdev, u8 instance, u32 flags,
 		if (!adv_instance)
 			return -ENOMEM;
 
+		INIT_DELAYED_WORK(&adv_instance->rpa_expired_cb,
+				  adv_instance_rpa_expired);
+
 		adv_instance->pending = true;
 		adv_instance->instance = instance;
 		list_add(&adv_instance->list, &hdev->adv_instances);
@@ -2940,9 +2947,6 @@ int hci_add_adv_instance(struct hci_dev *hdev, u8 instance, u32 flags,
 		adv_instance->duration = duration;
 
 	adv_instance->tx_power = HCI_TX_POWER_INVALID;
-
-	INIT_DELAYED_WORK(&adv_instance->rpa_expired_cb,
-			  adv_instance_rpa_expired);
 
 	BT_DBG("%s for %dMR", hdev->name, instance);
 
@@ -4359,6 +4363,12 @@ static void hci_scodata_packet(struct hci_dev *hdev, struct sk_buff *skb)
 	struct hci_sco_hdr *hdr = (void *) skb->data;
 	struct hci_conn *conn;
 	__u16 handle;
+
+	if (skb->len < HCI_SCO_HDR_SIZE) {
+		bt_dev_err(hdev, "SCO packet too small");
+		kfree_skb(skb);
+		return;
+	}
 
 	skb_pull(skb, HCI_SCO_HDR_SIZE);
 

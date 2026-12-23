@@ -261,6 +261,7 @@ static void event_function_call(struct perf_event *event, event_f func, void *da
 		.func = func,
 		.data = data,
 	};
+	int ret;
 
 	if (!event->parent) {
 		/*
@@ -280,9 +281,6 @@ static void event_function_call(struct perf_event *event, event_f func, void *da
 		return;
 
 again:
-	if (!task_function_call(task, event_function, &efs))
-		return;
-
 	raw_spin_lock_irq(&ctx->lock);
 	/*
 	 * Reload the task pointer, it might have been changed by
@@ -294,8 +292,18 @@ again:
 		return;
 	}
 	if (ctx->is_active) {
+		/*
+		 * event_function() will double-check/validate
+		 * the task <-> ctx relation.
+		 */
+		get_task_struct(task);
 		raw_spin_unlock_irq(&ctx->lock);
-		goto again;
+
+		ret = task_function_call(task, event_function, &efs);
+		put_task_struct(task);
+		if (ret)
+			goto again;
+		return;
 	}
 	func(event, NULL, ctx, data);
 	raw_spin_unlock_irq(&ctx->lock);
@@ -8300,7 +8308,8 @@ static void perf_log_itrace_start(struct perf_event *event)
 }
 
 static int
-__perf_event_account_interrupt(struct perf_event *event, int throttle)
+__perf_event_account_interrupt(struct perf_event *event, int throttle,
+			       u64 period)
 {
 	struct hw_perf_event *hwc = &event->hw;
 	int ret = 0;
@@ -8329,7 +8338,7 @@ __perf_event_account_interrupt(struct perf_event *event, int throttle)
 		hwc->freq_time_stamp = now;
 
 		if (delta > 0 && delta < 2*TICK_NSEC)
-			perf_adjust_period(event, delta, hwc->last_period, true);
+			perf_adjust_period(event, delta, period, true);
 	}
 
 	return ret;
@@ -8337,7 +8346,7 @@ __perf_event_account_interrupt(struct perf_event *event, int throttle)
 
 int perf_event_account_interrupt(struct perf_event *event)
 {
-	return __perf_event_account_interrupt(event, 1);
+	return __perf_event_account_interrupt(event, 1, event->hw.last_period);
 }
 
 /*
@@ -8358,7 +8367,7 @@ static int __perf_event_overflow(struct perf_event *event,
 	if (unlikely(!is_sampling_event(event)))
 		return 0;
 
-	ret = __perf_event_account_interrupt(event, throttle);
+	ret = __perf_event_account_interrupt(event, throttle, data->period);
 
 	/*
 	 * XXX event_limit might not quite work as expected on inherited

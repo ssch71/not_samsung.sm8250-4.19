@@ -232,6 +232,7 @@
 	SKB_WITH_OVERHEAD((PAGE_SIZE << (ORDER)) - (X))
 #define SKB_MAX_HEAD(X)		(SKB_MAX_ORDER((X), 0))
 #define SKB_MAX_ALLOC		(SKB_MAX_ORDER(0, 2))
+#define SKB_MAX_RX_HEADROOM	(U16_MAX / 2)
 
 /* return minimum truesize of one skb containing X bytes of data */
 #define SKB_TRUESIZE(X) ((X) +						\
@@ -2413,9 +2414,26 @@ static inline bool skb_transport_header_was_set(const struct sk_buff *skb)
 	return skb->transport_header != (typeof(skb->transport_header))~0U;
 }
 
+static inline void skb_unset_transport_header(struct sk_buff *skb)
+{
+	skb->transport_header = (typeof(skb->transport_header))~0U;
+}
+
 static inline unsigned char *skb_transport_header(const struct sk_buff *skb)
 {
 	return skb->head + skb->transport_header;
+}
+
+static inline bool skb_set_transport_header_careful(struct sk_buff *skb,
+						    int offset)
+{
+	long off = skb->data - skb->head + offset;
+
+	if (unlikely(off != (typeof(skb->transport_header))off))
+		return false;
+
+	skb->transport_header = off;
+	return true;
 }
 
 static inline void skb_reset_transport_header(struct sk_buff *skb)

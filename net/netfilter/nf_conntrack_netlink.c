@@ -2032,6 +2032,11 @@ ctnetlink_create_conntrack(struct net *net,
 			goto err2;
 		}
 		master_ct = nf_ct_tuplehash_to_ctrack(master_h);
+		if (!nf_ct_master_acceptable(master_ct)) {
+			nf_ct_put(master_ct);
+			err = -EMLINK;
+			goto err2;
+		}
 		__set_bit(IPS_EXPECTED_BIT, &ct->status);
 		ct->master = master_ct;
 	}

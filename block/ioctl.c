@@ -222,8 +222,11 @@ static int blk_ioctl_discard(struct block_device *bdev, fmode_t mode,
 		return -EINVAL;
 	if (len & 511)
 		return -EINVAL;
+	if (!len)
+		return -EINVAL;
 
-	if (start + len > i_size_read(bdev->bd_inode))
+	if (start + len < start ||
+	    start + len > i_size_read(bdev->bd_inode))
 		return -EINVAL;
 	printk("%s %d:%d %llu %llu",
 		(flags & BLKDEV_DISCARD_SECURE) ? "SECDIS" : "DIS",
