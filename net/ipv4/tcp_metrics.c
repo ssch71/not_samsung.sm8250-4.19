@@ -482,7 +482,7 @@ void tcp_init_metrics(struct sock *sk)
 	if (tcp_metric_locked(tm, TCP_METRIC_CWND)) {
 		val = tcp_metric_get(tm, TCP_METRIC_CWND);
 		if (val)
-			tp->snd_cwnd_clamp = val;
+			tp->snd_cwnd_clamp = min(val, TCP_MAX_SND_CWND);
 	}
 
 
