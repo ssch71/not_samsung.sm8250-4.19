@@ -461,7 +461,7 @@ static int ipc_msg_send(struct ksmbd_ipc_msg *msg)
 	if (!ksmbd_tools_pid)
 		return ret;
 
-	skb = genlmsg_new(msg->sz, KSMBD_DEFAULT_GFP);
+	skb = genlmsg_new(nla_total_size(msg->sz), KSMBD_DEFAULT_GFP);
 	if (!skb)
 		return -ENOMEM;
 
