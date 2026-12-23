@@ -1822,6 +1822,14 @@ fetch_events:
 
 		__remove_wait_queue(&ep->wq, &wait);
 		__set_current_state(TASK_RUNNING);
+
+		/*
+		 * The wakeup that got us here may have been the only one for
+		 * the events on ->rdllist, so pass it on to the next waiter.
+		 */
+		if (res == -EINTR && ep_events_available(ep) &&
+		    waitqueue_active(&ep->wq))
+			wake_up_locked(&ep->wq);
 	}
 check_events:
 	/* Is it worth to try to dig for events ? */
