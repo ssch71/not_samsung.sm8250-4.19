@@ -583,8 +583,7 @@ static void hidg_destroy(struct kref *kref)
 
 static int f_hidg_release(struct inode *inode, struct file *fd)
 {
-	struct f_hidg *hidg =
-		container_of(inode->i_cdev, struct f_hidg, cdev);
+	struct f_hidg *hidg = fd->private_data;
 
 	fd->private_data = NULL;
 	kref_put(&hidg->kref, hidg_destroy);
