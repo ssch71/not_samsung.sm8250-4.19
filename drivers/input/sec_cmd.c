@@ -518,7 +518,7 @@ static ssize_t sec_cmd_show_result(struct device *dev,
 	size = snprintf(buf, SEC_CMD_RESULT_STR_LEN, "%s\n",
 		data->cmd_result + (SEC_CMD_RESULT_STR_LEN - 1) * data->cmd_result_expand_count);
 
-	if (data->cmd_result_expand_count != data->cmd_result_expand) {
+	if (data->cmd_result_expand_count < data->cmd_result_expand) {
 		data->cmd_state = SEC_CMD_STATUS_EXPAND;
 		data->cmd_result_expand_count++;
 	} else {
