@@ -1668,7 +1668,8 @@ void set_ncm_ready(bool ready)
 		pr_info("usb: %s old status=%d, new status=%d\n",
 				__func__, ncm_connect, ready);
 		ncm_connect = ready;
-		schedule_work(&_ncm_dev->work);
+		if (_ncm_dev)
+			schedule_work(&_ncm_dev->work);
 	} else
 		ncm_connect = ready;
 
@@ -1725,14 +1726,20 @@ static int create_terminal_attribute(void)
 	if (IS_ERR(android_dev))
 		return PTR_ERR(android_dev);
 
+	/* android_dev is the shared android%d device, never destroy it here */
 	err = device_create_file(android_dev, &dev_attr_terminal_version);
-	if (err) {
+	if (err)
 		pr_info("usb: %s failed to create attr\n",
 				__func__);
-		device_destroy(android_dev->class, android_dev->devt);
-		return err;
-	}
-	return 0;
+	return err;
+}
+
+static void remove_terminal_attribute(void)
+{
+	struct device *android_dev = create_function_device("terminal_version");
+
+	if (!IS_ERR(android_dev))
+		device_remove_file(android_dev, &dev_attr_terminal_version);
 }
 
 int terminal_ctrl_request(struct usb_composite_dev *cdev,
@@ -1807,9 +1814,14 @@ static int ncm_function_init(void)
 
 static void ncm_function_cleanup(void)
 {
-	misc_deregister(&mirrorlink_device);
-	kfree(_ncm_dev);
+	struct ncm_dev *dev = _ncm_dev;
+
+	if (!dev)
+		return;
 	_ncm_dev = NULL;
+	cancel_work_sync(&dev->work);
+	misc_deregister(&mirrorlink_device);
+	kfree(dev);
 }
 #endif
 
@@ -1888,17 +1900,75 @@ int ncm_ctrlrequest(struct usb_composite_dev *cdev,
 }
 #endif
 
+/*
+ * The misc device, the terminal_version attribute and the f_ncm device exist
+ * once in the system, while configfs can create any number of instances.
+ */
+static DEFINE_MUTEX(ncm_shared_lock);
+static int ncm_shared_users;
+
+static int ncm_shared_get(void)
+{
+#ifdef CONFIG_USB_CONFIGFS_UEVENT
+	struct ncm_setup_desc *desc;
+#endif
+	int ret = 0;
+
+	mutex_lock(&ncm_shared_lock);
+	if (ncm_shared_users)
+		goto out;
+
+#ifdef CONFIG_USB_CONFIGFS_UEVENT
+	desc = kzalloc(sizeof(*desc), GFP_KERNEL);
+	if (!desc) {
+		ret = -ENOMEM;
+		goto unlock;
+	}
+	INIT_WORK(&desc->work, ncm_setup_work);
+	desc->device = create_function_device("f_ncm");
+	if (IS_ERR(desc->device)) {
+		ret = PTR_ERR(desc->device);
+		kfree(desc);
+		goto unlock;
+	}
+	_ncm_setup_desc = desc;
+#endif
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+	create_terminal_attribute();
+	ncm_function_init();
+#endif
+out:
+	ncm_shared_users++;
+#ifdef CONFIG_USB_CONFIGFS_UEVENT
+unlock:
+#endif
+	mutex_unlock(&ncm_shared_lock);
+	return ret;
+}
+
+static void ncm_shared_put(void)
+{
+	mutex_lock(&ncm_shared_lock);
+	if (--ncm_shared_users == 0) {
+#ifdef CONFIG_USB_CONFIGFS_UEVENT
+		struct ncm_setup_desc *desc = _ncm_setup_desc;
+
+		cancel_work_sync(&desc->work);
+		_ncm_setup_desc = NULL;
+		device_destroy(desc->device->class, desc->device->devt);
+		kfree(desc);
+#endif
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+		remove_terminal_attribute();
+		ncm_function_cleanup();
+#endif
+	}
+	mutex_unlock(&ncm_shared_lock);
+}
+
 static void ncm_free_inst(struct usb_function_instance *f)
 {
 	struct f_ncm_opts *opts;
-
-#ifdef CONFIG_USB_CONFIGFS_UEVENT
-	cancel_work_sync(&_ncm_setup_desc->work);
-	/* release _ncm_setup_desc related resource */
-	device_destroy(_ncm_setup_desc->device->class,
-		_ncm_setup_desc->device->devt);
-	kfree(_ncm_setup_desc);
-#endif
 
 	opts = container_of(f, struct f_ncm_opts, func_inst);
 	if (device_is_registered(&opts->net->dev))
@@ -1907,9 +1977,7 @@ static void ncm_free_inst(struct usb_function_instance *f)
 		free_netdev(opts->net);
 	kfree(opts->ncm_interf_group);
 	kfree(opts);
-#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
-	ncm_function_cleanup();
-#endif
+	ncm_shared_put();
 }
 
 static struct usb_function_instance *ncm_alloc_inst(void)
@@ -1918,6 +1986,7 @@ static struct usb_function_instance *ncm_alloc_inst(void)
 	struct usb_os_desc *descs[1];
 	char *names[1];
 	struct config_group *ncm_interf_group;
+	int ret;
 
 	opts = kzalloc(sizeof(*opts), GFP_KERNEL);
 	if (!opts)
@@ -1931,6 +2000,12 @@ static struct usb_function_instance *ncm_alloc_inst(void)
 		struct net_device *net = opts->net;
 		kfree(opts);
 		return ERR_CAST(net);
+	}
+	ret = ncm_shared_get();
+	if (ret) {
+		free_netdev(opts->net);
+		kfree(opts);
+		return ERR_PTR(ret);
 	}
 	INIT_LIST_HEAD(&opts->ncm_os_desc.ext_prop);
 
@@ -1946,19 +2021,6 @@ static struct usb_function_instance *ncm_alloc_inst(void)
 		return ERR_CAST(ncm_interf_group);
 	}
 	opts->ncm_interf_group = ncm_interf_group;
-
-#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
-	create_terminal_attribute();
-	ncm_function_init();
-#endif
-
-#ifdef CONFIG_USB_CONFIGFS_UEVENT
-	_ncm_setup_desc = kzalloc(sizeof(*_ncm_setup_desc), GFP_KERNEL);
-	if (!_ncm_setup_desc)
-		return ERR_PTR(-ENOMEM);
-	INIT_WORK(&_ncm_setup_desc->work, ncm_setup_work);
-	_ncm_setup_desc->device = create_function_device("f_ncm");
-#endif
 
 	return &opts->func_inst;
 }

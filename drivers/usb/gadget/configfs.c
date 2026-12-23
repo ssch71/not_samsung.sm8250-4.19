@@ -2036,6 +2036,8 @@ static void android_device_destroy(struct gadget_info *gi)
 	attrs = android_usb_attributes;
 	while ((attr = *attrs++))
 		device_remove_file(gi->dev, attr);
+	if (android_device == gi->dev)
+		android_device = NULL;
 	device_destroy(gi->dev->class, gi->dev->devt);
 	gi->dev = NULL;
 }
