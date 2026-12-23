@@ -43,7 +43,8 @@ extern int modem_misc_register(void);
 
 static struct class *android_class;
 static struct device *android_device;
-static int index;
+/* 0 is the number of the android%d devices, device_destroy() looks it up */
+static int index = 1;
 static int gadget_index;
 
 struct device *create_function_device(char *name)
@@ -2038,7 +2039,7 @@ static void android_device_destroy(struct gadget_info *gi)
 		device_remove_file(gi->dev, attr);
 	if (android_device == gi->dev)
 		android_device = NULL;
-	device_destroy(gi->dev->class, gi->dev->devt);
+	device_unregister(gi->dev);
 	gi->dev = NULL;
 }
 #else
