@@ -17,6 +17,7 @@
 #include <linux/uaccess.h>
 #include <linux/io.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 
 #ifdef CONFIG_PROC_AVC
 #include <linux/proc_avc.h>
@@ -27,16 +28,21 @@
 static unsigned int *sec_avc_log_ptr;
 static char *sec_avc_log_buf;
 static unsigned int sec_avc_log_size;
+static DEFINE_SPINLOCK(sec_avc_log_lock);
 
 int __init sec_avc_log_init(void)
 {
 	unsigned int size = SZ_256K;
 	unsigned int *sec_avc_log_mag;
 
-	sec_avc_log_size = size;
-	sec_avc_log_mag = kzalloc(sec_avc_log_size, GFP_NOWAIT);
+	sec_avc_log_mag = kzalloc(size, GFP_NOWAIT);
+	if (!sec_avc_log_mag)
+		return 0;
+
+	/* the header in front of the text takes 8 words of the allocation */
+	sec_avc_log_size = size - 8 * sizeof(*sec_avc_log_mag);
 	pr_info("allocating %u bytes at %p (%llx physical) for avc log\n",
-		sec_avc_log_size, sec_avc_log_mag, __pa(sec_avc_log_buf));
+		size, sec_avc_log_mag, __pa(sec_avc_log_mag));
 
 	sec_avc_log_ptr = sec_avc_log_mag + 4;
 	sec_avc_log_buf = (char *)(sec_avc_log_mag + 8);
@@ -58,6 +64,7 @@ void sec_avc_log(char *fmt, ...)
 	int len = 0;
 	unsigned int idx;
 	unsigned int size;
+	unsigned long flags;
 
 	/* In case of sec_avc_log_setup is failed */
 	if (!sec_avc_log_size)
@@ -67,8 +74,10 @@ void sec_avc_log(char *fmt, ...)
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
 
-	idx = *sec_avc_log_ptr;
 	size = strlen(buf);
+
+	spin_lock_irqsave(&sec_avc_log_lock, flags);
+	idx = *sec_avc_log_ptr;
 
 	if (idx + (size * 2) > sec_avc_log_size - 1) {
 		len = scnprintf(&sec_avc_log_buf[0], size + 1, "%s\n", buf);
@@ -77,6 +86,7 @@ void sec_avc_log(char *fmt, ...)
 		len = scnprintf(&sec_avc_log_buf[idx], size + 1, "%s\n", buf);
 		*sec_avc_log_ptr += len;
 	}
+	spin_unlock_irqrestore(&sec_avc_log_lock, flags);
 }
 
 static ssize_t sec_avc_log_write(struct file *file,
@@ -117,14 +127,14 @@ out:
 static ssize_t sec_avc_log_read(struct file *file, char __user *buf,
 				size_t len, loff_t *offset)
 {
+	unsigned int end = READ_ONCE(*sec_avc_log_ptr);
 	loff_t pos = *offset;
 	ssize_t count;
 
-	if (pos >= (*sec_avc_log_ptr & (sec_avc_log_size - 1)))
+	if (pos >= end)
 		return 0;
 
-	count = min(len,
-		(size_t)((*sec_avc_log_ptr & (sec_avc_log_size - 1)) - pos));
+	count = min(len, (size_t)(end - pos));
 	if (copy_to_user(buf, sec_avc_log_buf + pos, count))
 		return -EFAULT;
 
