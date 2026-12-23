@@ -2356,6 +2356,18 @@ static inline unsigned char *skb_transport_header(const struct sk_buff *skb)
 	return skb->head + skb->transport_header;
 }
 
+static inline bool skb_set_transport_header_careful(struct sk_buff *skb,
+						    int offset)
+{
+	long off = skb->data - skb->head + offset;
+
+	if (unlikely(off != (typeof(skb->transport_header))off))
+		return false;
+
+	skb->transport_header = off;
+	return true;
+}
+
 static inline void skb_reset_transport_header(struct sk_buff *skb)
 {
 	skb->transport_header = skb->data - skb->head;
