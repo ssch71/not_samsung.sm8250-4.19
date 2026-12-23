@@ -62,7 +62,7 @@ static void param_sec_operation(struct work_struct *work)
 	/* Read from PARAM(parameter) partition  */
 	struct file *filp;
 	mm_segment_t fs;
-	int ret;
+	loff_t ret;
 	struct sec_param_data_s *sched_param_data =
 		container_of(work, struct sec_param_data_s, sec_param_work);
 	int flag = (sched_param_data->direction == PARAM_WR)
@@ -92,13 +92,24 @@ static void param_sec_operation(struct work_struct *work)
 	}
 
 	if (sched_param_data->direction == PARAM_RD)
-		vfs_read(filp,
+		ret = vfs_read(filp,
 				(char __user *)sched_param_data->value,
 				sched_param_data->size, &filp->f_pos);
 	else if (sched_param_data->direction == PARAM_WR)
-		vfs_write(filp,
+		ret = vfs_write(filp,
 				(char __user *)sched_param_data->value,
 				sched_param_data->size, &filp->f_pos);
+	else
+		ret = -EINVAL;
+
+	/*
+	 * sec_set_param() writes back what was read here, so a failed or short
+	 * read must not count: it would put garbage on the partition.
+	 */
+	if (ret != sched_param_data->size) {
+		pr_err("param io failed. (%lld)\n", ret);
+		goto param_sec_debug_out;
+	}
 
 	sched_sec_param_data.success = true;
 
