@@ -2114,11 +2114,20 @@ static void cpuset_bind(struct cgroup_subsys_state *root_css)
  */
 static void cpuset_fork(struct task_struct *task)
 {
+	unsigned int seq;
+
 	if (task_css_is_root(task, cpuset_cgrp_id))
 		return;
 
 	set_cpus_allowed_ptr(task, &current->cpus_allowed);
-	task->mems_allowed = current->mems_allowed;
+	/*
+	 * A cpuset.mems update can update current->mems_allowed
+	 * concurrently, so retry it again if it really happens.
+	 */
+	do {
+		seq = read_mems_allowed_begin();
+		task->mems_allowed = current->mems_allowed;
+	} while (read_mems_allowed_retry(seq));
 }
 
 struct cgroup_subsys cpuset_cgrp_subsys = {
