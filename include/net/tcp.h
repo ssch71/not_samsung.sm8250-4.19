@@ -1154,6 +1154,15 @@ static inline bool tcp_is_reno(const struct tcp_sock *tp)
 	return !tcp_is_sack(tp);
 }
 
+static inline unsigned long
+reqsk_timeout(const struct request_sock *req, unsigned long max_timeout)
+{
+	/* timeout << 32 is already above TCP_RTO_MAX. */
+	u64 timeout = (u64)TCP_TIMEOUT_INIT << min_t(u8, req->num_timeout, 32);
+
+	return (unsigned long)min_t(u64, timeout, max_timeout);
+}
+
 static inline unsigned int tcp_left_out(const struct tcp_sock *tp)
 {
 	return tp->sacked_out + tp->lost_out;
