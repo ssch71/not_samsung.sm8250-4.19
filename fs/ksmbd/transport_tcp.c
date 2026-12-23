@@ -430,8 +430,36 @@ static int ksmbd_tcp_writev(struct ksmbd_transport *t, struct kvec *iov,
 
 {
 	struct msghdr smb_msg = {.msg_flags = MSG_NOSIGNAL};
+	struct socket *sock = TCP_TRANS(t)->sock;
+	int ret, sent;
 
-	return kernel_sendmsg(TCP_TRANS(t)->sock, &smb_msg, iov, nvecs, size);
+	sent = kernel_sendmsg(sock, &smb_msg, iov, nvecs, size);
+	if (sent <= 0)
+		goto out;
+
+	/*
+	 * The send timeout covers a whole call, so a large response to a slow
+	 * client can come back only partly sent.  Go on from there as long as
+	 * the client keeps taking data.
+	 */
+	while (sent < size) {
+		ret = sock_sendmsg(sock, &smb_msg);
+		if (ret <= 0) {
+			sent = ret;
+			break;
+		}
+		sent += ret;
+	}
+
+out:
+	/*
+	 * The client waits forever for a response that is missing or cut off,
+	 * and would take the next one for the rest of it.
+	 */
+	if (sent == -EAGAIN)
+		kernel_sock_shutdown(sock, SHUT_RDWR);
+
+	return sent;
 }
 
 static void ksmbd_tcp_disconnect(struct ksmbd_transport *t)
