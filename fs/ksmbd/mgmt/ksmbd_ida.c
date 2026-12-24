@@ -6,12 +6,6 @@
 #include "../glob.h"
 #include "ksmbd_ida.h"
 
-#ifdef CONFIG_SMB_INSECURE_SERVER
-int ksmbd_acquire_smb1_tid(struct ida *ida)
-{
-	return ida_alloc_range(ida, 1, 0xFFFE, KSMBD_DEFAULT_GFP);
-}
-#endif
 
 int ksmbd_acquire_smb2_tid(struct ida *ida)
 {
@@ -19,12 +13,6 @@ int ksmbd_acquire_smb2_tid(struct ida *ida)
 
 }
 
-#ifdef CONFIG_SMB_INSECURE_SERVER
-int ksmbd_acquire_smb1_uid(struct ida *ida)
-{
-	return ida_alloc_range(ida, 1, 0xFFFE, KSMBD_DEFAULT_GFP);
-}
-#endif
 
 int ksmbd_acquire_smb2_uid(struct ida *ida)
 {

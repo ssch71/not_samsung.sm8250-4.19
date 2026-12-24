@@ -40,6 +40,7 @@ static const struct ksmbd_transport_ops ksmbd_tcp_transport_ops;
 
 static void tcp_stop_kthread(struct task_struct *kthread);
 static struct interface *alloc_iface(char *ifname);
+static void ksmbd_tcp_disconnect(struct ksmbd_transport *t);
 
 #define KSMBD_TRANS(t)	(&(t)->transport)
 #define TCP_TRANS(t)	((struct tcp_transport *)container_of(t, \
@@ -47,26 +48,26 @@ static struct interface *alloc_iface(char *ifname);
 
 static inline void ksmbd_tcp_nodelay(struct socket *sock)
 {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 	int val = 1;
 
 	kernel_setsockopt(sock, SOL_TCP, TCP_NODELAY, (char *)&val,
 			  sizeof(val));
-#else
-	tcp_sock_set_nodelay(sock->sk);
-#endif
+}
+
+static inline void ksmbd_tcp_keepalive(struct socket *sock)
+{
+	int val = 1;
+
+	kernel_setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, (char *)&val,
+			  sizeof(val));
 }
 
 static inline void ksmbd_tcp_reuseaddr(struct socket *sock)
 {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 	int val = 1;
 
 	kernel_setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (char *)&val,
 			  sizeof(val));
-#else
-	sock_set_reuseaddr(sock->sk);
-#endif
 }
 
 static struct tcp_transport *alloc_transport(struct socket *client_sk)
@@ -95,6 +96,7 @@ static struct tcp_transport *alloc_transport(struct socket *client_sk)
 	}
 #else
 	conn->inet_addr = inet_sk(client_sk->sk)->inet_daddr;
+	conn->inet_hash = ipv4_addr_hash(inet_sk(client_sk->sk)->inet_daddr);
 #endif
 	down_write(&conn_list_lock);
 	hash_add(conn_list, &conn->hlist, conn->inet_hash);
@@ -195,6 +197,8 @@ static int ksmbd_tcp_new_connection(struct socket *client_sk)
 	t = alloc_transport(client_sk);
 	if (!t) {
 		sock_release(client_sk);
+		if (server_conf.max_connections)
+			atomic_dec(&active_num_conn);
 		return -ENOMEM;
 	}
 
@@ -209,7 +213,7 @@ static int ksmbd_tcp_new_connection(struct socket *client_sk)
 	if (IS_ERR(handler)) {
 		pr_err("cannot start conn thread\n");
 		rc = PTR_ERR(handler);
-		free_transport(t);
+		ksmbd_tcp_disconnect(KSMBD_TRANS(t));
 	}
 	return rc;
 
@@ -288,7 +292,7 @@ static int ksmbd_kthread_fn(void *p)
 
 skip_max_ip_conns_limit:
 		if (server_conf.max_connections &&
-		    atomic_inc_return(&active_num_conn) >= server_conf.max_connections) {
+		    atomic_inc_return(&active_num_conn) > server_conf.max_connections) {
 			pr_info_ratelimited("Limit the maximum number of connections(%u)\n",
 					    atomic_read(&active_num_conn));
 			atomic_dec(&active_num_conn);
@@ -299,6 +303,12 @@ skip_max_ip_conns_limit:
 		ksmbd_debug(CONN, "connect success: accepted new connection\n");
 		client_sk->sk->sk_rcvtimeo = KSMBD_TCP_RECV_TIMEOUT;
 		client_sk->sk->sk_sndtimeo = KSMBD_TCP_SEND_TIMEOUT;
+		/*
+		 * Detect peers that disappear without sending a FIN or RST.
+		 * Otherwise the connection handler can retry receive timeouts
+		 * indefinitely and keep the connection in conn_list.
+		 */
+		ksmbd_tcp_keepalive(client_sk);
 
 		ksmbd_tcp_new_connection(client_sk);
 	}
@@ -469,6 +479,11 @@ static void ksmbd_tcp_disconnect(struct ksmbd_transport *t)
 		atomic_dec(&active_num_conn);
 }
 
+static void ksmbd_tcp_shutdown(struct ksmbd_transport *t)
+{
+	kernel_sock_shutdown(TCP_TRANS(t)->sock, SHUT_RDWR);
+}
+
 static void tcp_destroy_socket(struct socket *ksmbd_socket)
 {
 	int ret;
@@ -525,41 +540,21 @@ static int create_socket(struct interface *iface)
 	ksmbd_tcp_nodelay(ksmbd_socket);
 	ksmbd_tcp_reuseaddr(ksmbd_socket);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 	ret = kernel_setsockopt(ksmbd_socket,
 				SOL_SOCKET,
 				SO_BINDTODEVICE,
 				iface->name,
 				strlen(iface->name));
-#else
-	ret = sock_setsockopt(ksmbd_socket,
-			      SOL_SOCKET,
-			      SO_BINDTODEVICE,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
-			      (char __user *)iface->name,
-#else
-			      KERNEL_SOCKPTR(iface->name),
-#endif
-			      strlen(iface->name));
-#endif
 	if (ret != -ENODEV && ret < 0) {
 		pr_err("Failed to set SO_BINDTODEVICE: %d\n", ret);
 		goto out_error;
 	}
 
 	if (ipv4)
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
-		ret = kernel_bind(ksmbd_socket, (struct sockaddr_unsized *)&sin,
-#else
 		ret = kernel_bind(ksmbd_socket, (struct sockaddr *)&sin,
-#endif
 				  sizeof(sin));
 	else
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
-		ret = kernel_bind(ksmbd_socket, (struct sockaddr_unsized *)&sin6,
-#else
 		ret = kernel_bind(ksmbd_socket, (struct sockaddr *)&sin6,
-#endif
 				  sizeof(sin6));
 	if (ret) {
 		pr_err("Failed to bind socket: %d\n", ret);
@@ -605,6 +600,15 @@ static int ksmbd_netdev_event(struct notifier_block *nb, unsigned long event,
 	struct net_device *netdev = netdev_notifier_info_to_dev(ptr);
 	struct interface *iface;
 	int ret;
+
+	/*
+	 * ksmbd serves the initial namespace only. create_socket() listens in
+	 * the namespace of the task raising the event, so a container bringing
+	 * up its own interface would get a listener on its port 445, and the
+	 * name-only interface lookup would let its interfaces stop ours.
+	 */
+	if (!net_eq(dev_net(netdev), &init_net))
+		return NOTIFY_DONE;
 
 	switch (event) {
 	case NETDEV_UP:
@@ -676,10 +680,15 @@ static void tcp_stop_kthread(struct task_struct *kthread)
 void ksmbd_tcp_destroy(void)
 {
 	struct interface *iface, *tmp;
+	LIST_HEAD(iface_list_to_free);
 
 	unregister_netdevice_notifier(&ksmbd_netdev_notifier);
 
-	list_for_each_entry_safe(iface, tmp, &iface_list, entry) {
+	rtnl_lock();
+	list_splice_init(&iface_list, &iface_list_to_free);
+	rtnl_unlock();
+
+	list_for_each_entry_safe(iface, tmp, &iface_list_to_free, entry) {
 		list_del(&iface->entry);
 		kfree(iface->name);
 		kfree(iface);
@@ -735,5 +744,6 @@ static const struct ksmbd_transport_ops ksmbd_tcp_transport_ops = {
 	.read		= ksmbd_tcp_read,
 	.writev		= ksmbd_tcp_writev,
 	.disconnect	= ksmbd_tcp_disconnect,
+	.shutdown	= ksmbd_tcp_shutdown,
 	.free_transport = ksmbd_tcp_free_transport,
 };

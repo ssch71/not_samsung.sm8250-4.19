@@ -1600,9 +1600,6 @@ struct smb_com_setattr_rsp {
 	__le16 ByteCount;        /* bct = 0 */
 } __packed;
 
-#ifdef CONFIG_SMB_INSECURE_SERVER
-extern int init_smb1_server(struct ksmbd_conn *conn);
-#endif
 
 /* function prototypes */
 extern int init_smb_rsp_hdr(struct ksmbd_work *work);
@@ -1619,9 +1616,6 @@ extern int ksmbd_smb1_check_message(struct ksmbd_work *work);
 /* smb1 command handlers */
 extern int smb_rename(struct ksmbd_work *work);
 extern int smb_negotiate_request(struct ksmbd_work *work);
-#ifdef CONFIG_SMB_INSECURE_SERVER
-extern int smb_handle_negotiate(struct ksmbd_work *work);
-#endif
 extern int smb_session_setup_andx(struct ksmbd_work *work);
 extern int smb_tree_connect_andx(struct ksmbd_work *work);
 extern int smb_trans2(struct ksmbd_work *work);

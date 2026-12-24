@@ -45,9 +45,6 @@ void ksmbd_free_work_struct(struct ksmbd_work *work)
 	WARN_ON(work->saved_cred != NULL);
 
 	kvfree(work->response_buf);
-#ifdef CONFIG_SMB_INSECURE_SERVER
-	kvfree(work->aux_payload_buf);
-#endif
 
 	list_for_each_entry_safe(ar, tmp, &work->aux_read_list, entry) {
 		kvfree(ar->buf);
@@ -81,11 +78,7 @@ int ksmbd_work_pool_init(void)
 
 int ksmbd_workqueue_init(void)
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
-	ksmbd_wq = alloc_workqueue("ksmbd-io", WQ_PERCPU, 0);
-#else
 	ksmbd_wq = alloc_workqueue("ksmbd-io", 0, 0);
-#endif
 	if (!ksmbd_wq)
 		return -ENOMEM;
 	return 0;

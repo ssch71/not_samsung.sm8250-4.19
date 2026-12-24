@@ -9,33 +9,12 @@
 #include <linux/fs.h>
 #include <linux/slab.h>
 #include <linux/version.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
-#include <linux/unaligned.h>
-#else
 #include <asm/unaligned.h>
-#endif
 #include "glob.h"
 #include "unicode.h"
 #include "uniupr.h"
 #include "smb_common.h"
 
-#ifdef CONFIG_SMB_INSECURE_SERVER
-int smb1_utf16_name_length(const __le16 *from, int maxbytes)
-{
-	int i, len = 0;
-	int maxwords = maxbytes / 2;
-	__u16 ftmp;
-
-	for (i = 0; i < maxwords; i++) {
-		ftmp = get_unaligned_le16(&from[i]);
-		len += 2;
-		if (ftmp == 0)
-			break;
-	}
-
-	return len;
-}
-#endif
 
 /*
  * cifs_mapchar() - convert a host-endian char to proper char in codepage

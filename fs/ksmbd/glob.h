@@ -46,16 +46,12 @@ extern int ksmbd_debug_types;
 
 #define UNICODE_LEN(x)		((x) * 2)
 
-#ifdef CONFIG_SMB_INSECURE_SERVER
-/* ksmbd misc functions */
-extern void ntstatus_to_dos(__le32 ntstatus, __u8 *eclass, __le16 *ecode);
-#endif
 
 #ifndef LOOKUP_NO_SYMLINKS
 #define LOOKUP_NO_SYMLINKS 0
 #endif
 
-#define KSMBD_DEFAULT_GFP	GFP_KERNEL | __GFP_RETRY_MAYFAIL
+#define KSMBD_DEFAULT_GFP	(GFP_KERNEL | __GFP_RETRY_MAYFAIL)
 
 #ifndef lockdep_assert_not_held
 #ifdef CONFIG_LOCKDEP
@@ -71,15 +67,11 @@ extern void ntstatus_to_dos(__le32 ntstatus, __u8 *eclass, __le16 *ecode);
  * xa_find_after() never returns for an index that needs the full height of
  * the tree, such as the address of a connection.
  */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
-#define ksmbd_xa_for_each(xa, index, entry) xa_for_each(xa, index, entry)
-#else
 #define ksmbd_xa_for_each(xa, index, entry)				\
 	for ((index) = 0,						\
 	     (entry) = xa_find(xa, &(index), ULONG_MAX, XA_PRESENT);	\
 	     (entry);							\
 	     (entry) = ++(index) ?					\
 		       xa_find(xa, &(index), ULONG_MAX, XA_PRESENT) : NULL)
-#endif
 
 #endif /* __KSMBD_GLOB_H */
