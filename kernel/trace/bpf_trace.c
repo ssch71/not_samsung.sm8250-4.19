@@ -2183,6 +2183,7 @@ int bpf_probe_unregister(struct bpf_raw_event_map *btp, struct bpf_prog *prog)
 }
 
 #ifdef CONFIG_EVENT_TRACING
+/* On success the caller releases *buf with kfree_const() */
 int bpf_get_perf_event_info(const struct perf_event *event, u32 *prog_id,
 			    u32 *fd_type, const char **buf,
 			    u64 *probe_offset, u64 *probe_addr)
@@ -2191,13 +2192,23 @@ int bpf_get_perf_event_info(const struct perf_event *event, u32 *prog_id,
 	struct bpf_prog *prog;
 	int flags, err = 0;
 
+	/*
+	 * The list of dynamic events is walked, and a probe which has siblings
+	 * can be deleted, with its strings, while its event is in use.
+	 */
+	mutex_lock(&event_mutex);
+
 	prog = event->prog;
-	if (!prog)
-		return -ENOENT;
+	if (!prog) {
+		err = -ENOENT;
+		goto unlock;
+	}
 
 	/* not supporting BPF_PROG_TYPE_PERF_EVENT yet */
-	if (prog->type == BPF_PROG_TYPE_PERF_EVENT)
-		return -EOPNOTSUPP;
+	if (prog->type == BPF_PROG_TYPE_PERF_EVENT) {
+		err = -EOPNOTSUPP;
+		goto unlock;
+	}
 
 	*prog_id = prog->aux->id;
 	flags = event->tp_event->flags;
@@ -2227,6 +2238,13 @@ int bpf_get_perf_event_info(const struct perf_event *event, u32 *prog_id,
 #endif
 	}
 
+	if (!err && *buf) {
+		*buf = kstrdup_const(*buf, GFP_KERNEL);
+		if (!*buf)
+			err = -ENOMEM;
+	}
+unlock:
+	mutex_unlock(&event_mutex);
 	return err;
 }
 #endif /* CONFIG_EVENT_TRACING */

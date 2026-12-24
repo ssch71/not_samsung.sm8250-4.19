@@ -348,11 +348,14 @@ sustainable_power_show(struct device *dev, struct device_attribute *devattr,
 		       char *buf)
 {
 	struct thermal_zone_device *tz = to_thermal_zone(dev);
+	int ret = -EIO;
 
+	mutex_lock(&tz->lock);
 	if (tz->tzp)
-		return sprintf(buf, "%u\n", tz->tzp->sustainable_power);
-	else
-		return -EIO;
+		ret = sprintf(buf, "%u\n", tz->tzp->sustainable_power);
+	mutex_unlock(&tz->lock);
+
+	return ret;
 }
 
 static ssize_t
@@ -361,16 +364,16 @@ sustainable_power_store(struct device *dev, struct device_attribute *devattr,
 {
 	struct thermal_zone_device *tz = to_thermal_zone(dev);
 	u32 sustainable_power;
+	int ret = kstrtou32(buf, 10, &sustainable_power) ? -EINVAL : 0;
 
+	mutex_lock(&tz->lock);
 	if (!tz->tzp)
-		return -EIO;
+		ret = -EIO;
+	else if (!ret)
+		tz->tzp->sustainable_power = sustainable_power;
+	mutex_unlock(&tz->lock);
 
-	if (kstrtou32(buf, 10, &sustainable_power))
-		return -EINVAL;
-
-	tz->tzp->sustainable_power = sustainable_power;
-
-	return count;
+	return ret ? ret : count;
 }
 
 static ssize_t
@@ -437,11 +440,14 @@ passive_delay_store(struct device *dev, struct device_attribute *attr,
 		char *buf)						\
 	{								\
 	struct thermal_zone_device *tz = to_thermal_zone(dev);		\
+	int ret = -EIO;							\
 									\
+	mutex_lock(&tz->lock);						\
 	if (tz->tzp)							\
-		return sprintf(buf, "%d\n", tz->tzp->name);		\
-	else								\
-		return -EIO;						\
+		ret = sprintf(buf, "%d\n", tz->tzp->name);		\
+	mutex_unlock(&tz->lock);					\
+									\
+	return ret;							\
 	}								\
 									\
 	static ssize_t							\
@@ -450,16 +456,16 @@ passive_delay_store(struct device *dev, struct device_attribute *attr,
 	{								\
 		struct thermal_zone_device *tz = to_thermal_zone(dev);	\
 		s32 value;						\
+		int ret = kstrtos32(buf, 10, &value) ? -EINVAL : 0;	\
 									\
+		mutex_lock(&tz->lock);					\
 		if (!tz->tzp)						\
-			return -EIO;					\
+			ret = -EIO;					\
+		else if (!ret)						\
+			tz->tzp->name = value;				\
+		mutex_unlock(&tz->lock);				\
 									\
-		if (kstrtos32(buf, 10, &value))				\
-			return -EINVAL;					\
-									\
-		tz->tzp->name = value;					\
-									\
-		return count;						\
+		return ret ? ret : count;				\
 	}								\
 	static DEVICE_ATTR_RW(name)
 

@@ -1343,6 +1343,7 @@ static void uvcg_frame_drop(struct config_group *group, struct config_item *item
 	mutex_lock(&opts->lock);
 	fmt = to_uvcg_format(&group->cg_item);
 	--fmt->num_frames;
+	kfree(h->dw_frame_interval);
 	kfree(h);
 	mutex_unlock(&opts->lock);
 }

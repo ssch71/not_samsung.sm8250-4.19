@@ -179,16 +179,25 @@ static void rt6_uncached_list_flush_dev(struct net *net, struct net_device *dev)
 		list_for_each_entry(rt, &ul->head, rt6i_uncached) {
 			struct inet6_dev *rt_idev = rt->rt6i_idev;
 			struct net_device *rt_dev = rt->dst.dev;
+			struct fib6_info *from;
+			bool release_fib = false;
 
 			if (rt_idev && rt_idev->dev == dev) {
 				rt->rt6i_idev = in6_dev_get(loopback_dev);
 				in6_dev_put(rt_idev);
+				release_fib = true;
 			}
 
 			if (rt_dev == dev) {
 				rt->dst.dev = blackhole_netdev;
 				dev_hold(rt->dst.dev);
 				dev_put(rt_dev);
+				release_fib = true;
+			}
+
+			if (release_fib) {
+				from = xchg((__force struct fib6_info **)&rt->from, NULL);
+				fib6_info_release(from);
 			}
 		}
 		spin_unlock_bh(&ul->lock);
@@ -3210,7 +3219,7 @@ static int ip6_dst_gc(struct dst_ops *ops)
 	int rt_max_size = net->ipv6.sysctl.ip6_rt_max_size;
 	int rt_elasticity = net->ipv6.sysctl.ip6_rt_gc_elasticity;
 	int rt_gc_timeout = net->ipv6.sysctl.ip6_rt_gc_timeout;
-	unsigned long rt_last_gc = net->ipv6.ip6_rt_last_gc;
+	unsigned long rt_last_gc = READ_ONCE(net->ipv6.ip6_rt_last_gc);
 	int entries;
 
 	entries = dst_entries_get_fast(ops);
@@ -3221,8 +3230,12 @@ static int ip6_dst_gc(struct dst_ops *ops)
 	    entries <= rt_max_size)
 		goto out;
 
-	net->ipv6.ip6_rt_gc_expire++;
-	fib6_run_gc(net->ipv6.ip6_rt_gc_expire, net, true);
+	if (entries > rt_max_size) {
+		net->ipv6.ip6_rt_gc_expire++;
+		fib6_run_gc(net->ipv6.ip6_rt_gc_expire, net, true);
+	} else if (!fib6_try_run_gc(net, rt_min_interval)) {
+		goto out;
+	}
 	entries = dst_entries_get_slow(ops);
 	if (entries < ops->gc_thresh)
 		net->ipv6.ip6_rt_gc_expire = rt_gc_timeout>>1;

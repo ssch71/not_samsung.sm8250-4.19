@@ -956,8 +956,10 @@ int nf_nat_register_fn(struct net *net, const struct nf_hook_ops *ops,
 		ret = nf_register_net_hooks(net, nat_ops, ops_count);
 		if (ret < 0) {
 			mutex_unlock(&nf_nat_proto_mutex);
-			for (i = 0; i < ops_count; i++)
-				kfree(nat_ops[i].priv);
+			for (i = 0; i < ops_count; i++) {
+				priv = nat_ops[i].priv;
+				kfree_rcu(priv, rcu_head);
+			}
 			kfree(nat_ops);
 			return ret;
 		}
@@ -973,8 +975,19 @@ int nf_nat_register_fn(struct net *net, const struct nf_hook_ops *ops,
 	}
 
 	ret = nf_hook_entries_insert_raw(&priv->entries, ops);
-	if (ret == 0)
+	if (ret == 0) {
 		nat_proto_net->users++;
+	} else if (nat_proto_net->users == 0) {
+		nf_unregister_net_hooks(net, nat_ops, ops_count);
+
+		for (i = 0; i < ops_count; i++) {
+			priv = nat_ops[i].priv;
+			kfree_rcu(priv, rcu_head);
+		}
+
+		nat_proto_net->nat_hook_ops = NULL;
+		kfree(nat_ops);
+	}
 
 	mutex_unlock(&nf_nat_proto_mutex);
 	return ret;

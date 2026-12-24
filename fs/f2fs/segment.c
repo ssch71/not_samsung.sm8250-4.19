@@ -1233,6 +1233,8 @@ static void __insert_discard_tree(struct f2fs_sb_info *sbi,
 
 	p = f2fs_lookup_rb_tree_for_insert(sbi, &dcc->root, &parent,
 							lstart, &leftmost);
+	if (!p)
+		return;
 do_insert:
 	__attach_discard_cmd(sbi, bdev, lstart, start, len, parent,
 								p, leftmost);

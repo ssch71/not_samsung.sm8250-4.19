@@ -7417,6 +7417,10 @@ static struct l2cap_conn *l2cap_conn_add(struct hci_conn *hcon)
 	if (conn)
 		return conn;
 
+	if (hcon->type == LE_LINK &&
+	    (hcon->hdev->le_mtu ? : hcon->hdev->acl_mtu) < HCI_MIN_LE_MTU)
+		return NULL;
+
 	hchan = hci_chan_create(hcon);
 	if (!hchan)
 		return NULL;

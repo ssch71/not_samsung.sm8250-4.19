@@ -28,6 +28,8 @@
 #define HCI_MAX_ACL_SIZE	1024
 #define HCI_MAX_SCO_SIZE	255
 #define HCI_MAX_EVENT_SIZE	260
+/* Minimum LE data packet length, Core Specification Vol 4 Part E 7.8.2 */
+#define HCI_MIN_LE_MTU		0x001b
 #define HCI_MAX_FRAME_SIZE	(HCI_MAX_ACL_SIZE + 4)
 
 #define HCI_LINK_KEY_SIZE	16
