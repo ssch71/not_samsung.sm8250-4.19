@@ -584,10 +584,13 @@ int key_reject_and_link(struct key *key,
 	ret = -EBUSY;
 
 	if (keyring) {
-		if (keyring->restrict_link)
-			return -EPERM;
-
 		link_ret = __key_link_begin(keyring, &key->index_key, &edit);
+
+		/* keyring_restrict() installs it under the semaphore */
+		if (link_ret == 0 && keyring->restrict_link) {
+			__key_link_end(keyring, &key->index_key, edit);
+			return -EPERM;
+		}
 	}
 
 	mutex_lock(&key_construction_mutex);
@@ -840,9 +843,6 @@ key_ref_t key_create_or_update(key_ref_t keyring_ref,
 
 	key_check(keyring);
 
-	if (!(flags & KEY_ALLOC_BYPASS_RESTRICTION))
-		restrict_link = keyring->restrict_link;
-
 	key_ref = ERR_PTR(-ENOTDIR);
 	if (keyring->type != &key_type_keyring)
 		goto error_put_type;
@@ -871,6 +871,9 @@ key_ref_t key_create_or_update(key_ref_t keyring_ref,
 		key_ref = ERR_PTR(ret);
 		goto error_free_prep;
 	}
+
+	if (!(flags & KEY_ALLOC_BYPASS_RESTRICTION))
+		restrict_link = keyring->restrict_link;
 
 	if (restrict_link && restrict_link->check) {
 		ret = restrict_link->check(keyring, index_key.type,

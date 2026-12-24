@@ -2535,6 +2535,22 @@ static int nl80211_parse_chandef(struct cfg80211_registered_device *rdev,
 	return 0;
 }
 
+/* only allow a change between regular channel widths */
+static bool nl80211_regular_width(enum nl80211_chan_width width)
+{
+	switch (width) {
+	case NL80211_CHAN_WIDTH_20_NOHT:
+	case NL80211_CHAN_WIDTH_20:
+	case NL80211_CHAN_WIDTH_40:
+	case NL80211_CHAN_WIDTH_80:
+	case NL80211_CHAN_WIDTH_80P80:
+	case NL80211_CHAN_WIDTH_160:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static int __nl80211_set_channel(struct cfg80211_registered_device *rdev,
 				 struct net_device *dev,
 				 struct genl_info *info)
@@ -2574,6 +2590,11 @@ static int __nl80211_set_channel(struct cfg80211_registered_device *rdev,
 			/* Only allow dynamic channel width changes */
 			if (chandef.chan != wdev->preset_chandef.chan) {
 				result = -EBUSY;
+				break;
+			}
+			if (!nl80211_regular_width(wdev->preset_chandef.width) ||
+			    !nl80211_regular_width(chandef.width)) {
+				result = -EINVAL;
 				break;
 			}
 			result = rdev_set_ap_chanwidth(rdev, dev, &chandef);
@@ -2870,6 +2891,8 @@ static int nl80211_set_wiphy(struct sk_buff *skb, struct genl_info *info)
 			return -EOPNOTSUPP;
 		txq_quantum = nla_get_u32(
 			info->attrs[NL80211_ATTR_TXQ_QUANTUM]);
+		if (txq_quantum > INT_MAX)
+			return -EINVAL;
 		changed |= WIPHY_PARAM_TXQ_QUANTUM;
 	}
 

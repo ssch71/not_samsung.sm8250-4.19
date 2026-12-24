@@ -875,6 +875,26 @@ static void ep_ptable_queue_proc(struct file *file, wait_queue_head_t *whead,
 				 poll_table *pt);
 
 /*
+ * The ffd.file pointer may be in the process of being torn down due to
+ * being closed, but we may not have finished eventpoll_release() yet.
+ *
+ * Users hold the ep->mtx mutex, and as such any file in the process of
+ * being free'd will block in eventpoll_release_file() and thus the
+ * underlying file allocation will not be free'd, and the file re-use
+ * cannot happen. But we must not call ->poll() of a file whose refcount
+ * has reached zero.
+ */
+static struct file *epi_fget(const struct epitem *epi)
+{
+	struct file *file;
+
+	file = epi->ffd.file;
+	if (!atomic_long_inc_not_zero(&file->f_count))
+		file = NULL;
+	return file;
+}
+
+/*
  * Differs from ep_eventpoll_poll() in that internal callers already have
  * the ep->mtx so we need to start from depth=1, such that mutex_lock_nested()
  * is correctly annotated.
@@ -882,20 +902,29 @@ static void ep_ptable_queue_proc(struct file *file, wait_queue_head_t *whead,
 static __poll_t ep_item_poll(const struct epitem *epi, poll_table *pt,
 				 int depth)
 {
+	struct file *file = epi_fget(epi);
 	struct eventpoll *ep;
 	bool locked;
+	__poll_t res;
+
+	/* the file is going away, treat it as if the poll did not happen */
+	if (!file)
+		return 0;
 
 	pt->_key = epi->event.events;
-	if (!is_file_epoll(epi->ffd.file))
-		return vfs_poll(epi->ffd.file, pt) & epi->event.events;
+	if (!is_file_epoll(file)) {
+		res = vfs_poll(file, pt);
+	} else {
+		ep = file->private_data;
+		poll_wait(file, &ep->poll_wait, pt);
+		locked = pt && (pt->_qproc == ep_ptable_queue_proc);
 
-	ep = epi->ffd.file->private_data;
-	poll_wait(epi->ffd.file, &ep->poll_wait, pt);
-	locked = pt && (pt->_qproc == ep_ptable_queue_proc);
+		res = ep_scan_ready_list(ep, ep_read_events_proc, &depth, depth,
+					 locked);
+	}
+	fput(file);
 
-	return ep_scan_ready_list(epi->ffd.file->private_data,
-				  ep_read_events_proc, &depth, depth,
-				  locked) & epi->event.events;
+	return res & epi->event.events;
 }
 
 static __poll_t ep_read_events_proc(struct eventpoll *ep, struct list_head *head,

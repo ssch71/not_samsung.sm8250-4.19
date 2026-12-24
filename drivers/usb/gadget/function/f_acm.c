@@ -755,6 +755,7 @@ acm_bind(struct usb_configuration *c, struct usb_function *f)
 fail:
 	if (acm->notify_req)
 		gs_free_req(acm->notify, acm->notify_req);
+	acm->notify_req = NULL;
 
 	ERROR(cdev, "%s/%pK: can't bind, err %d\n", f->name, f, status);
 
@@ -775,6 +776,7 @@ static void acm_unbind(struct usb_configuration *c, struct usb_function *f)
 	usb_free_all_descriptors(f);
 	if (acm->notify_req)
 		gs_free_req(acm->notify, acm->notify_req);
+	acm->notify_req = NULL;
 }
 
 static void acm_free_func(struct usb_function *f)

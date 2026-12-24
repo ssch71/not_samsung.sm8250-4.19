@@ -399,7 +399,13 @@ static int cmd_db_dev_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	cmd_db_header = memremap(rmem->base, rmem->size, MEMREMAP_WB);
+	/*
+	 * Write-combined mappings are refused if the region is part of the
+	 * linear map, which is the case where the device tree lacks no-map.
+	 */
+	cmd_db_header = memremap(rmem->base, rmem->size,
+				 pfn_valid(PHYS_PFN(rmem->base)) ?
+				 MEMREMAP_WB : MEMREMAP_WC);
 	if (!cmd_db_header) {
 		ret = -ENOMEM;
 		cmd_db_header = NULL;
