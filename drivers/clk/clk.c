@@ -45,6 +45,11 @@ static int enable_refcnt;
 
 static HLIST_HEAD(clk_root_list);
 static HLIST_HEAD(clk_orphan_list);
+
+/* List of registered clks that use runtime PM */
+static HLIST_HEAD(clk_rpm_list);
+static DEFINE_MUTEX(clk_rpm_list_lock);
+
 static LIST_HEAD(clk_notifier_list);
 
 static const struct hlist_head *all_lists[] = {
@@ -79,6 +84,7 @@ struct clk_core {
 	struct clk_hw		*hw;
 	struct module		*owner;
 	struct device		*dev;
+	struct hlist_node	rpm_node;
 	struct clk_core		*parent;
 	const char		**parent_names;
 	struct clk_core		**parents;
@@ -92,6 +98,7 @@ struct clk_core {
 	unsigned long		flags;
 	bool			orphan;
 	bool			rpm_enabled;
+	bool			rpm_got;
 	bool			need_sync;
 	bool			boot_enabled;
 	unsigned int		enable_count;
@@ -158,6 +165,74 @@ static void clk_pm_runtime_put(struct clk_core *core)
 		return;
 
 	pm_runtime_put_sync(core->dev);
+}
+
+/* clk_disable_unused() leaves these to ->sync_state() */
+static bool clk_unused_is_held(struct clk_core *core)
+{
+	return dev_has_sync_state(core->dev) &&
+	       !(core->flags & CLK_DONT_HOLD_STATE);
+}
+
+/**
+ * clk_pm_runtime_get_all() - Runtime "get" all clk provider devices
+ *
+ * Call clk_pm_runtime_get() on the runtime PM enabled clks in the clk tree that
+ * clk_disable_unused() looks at, so that disabling unused clks avoids a
+ * deadlock where a device is runtime PM resuming/suspending and the runtime PM
+ * callback is trying to grab the prepare_lock for something like
+ * clk_prepare_enable() while clk_disable_unused_subtree() holds the
+ * prepare_lock and is trying to runtime PM resume/suspend the device as well.
+ *
+ * A clk whose device does not resume is skipped, as before.
+ *
+ * Context: Acquires the 'clk_rpm_list_lock' and returns with the lock held.
+ */
+static void clk_pm_runtime_get_all(void)
+{
+	struct clk_core *core;
+
+	/*
+	 * Grab the list lock to prevent any new clks from being registered
+	 * or unregistered until clk_pm_runtime_put_all().
+	 */
+	mutex_lock(&clk_rpm_list_lock);
+
+	/*
+	 * Runtime PM "get" all the devices that are needed for the clks
+	 * currently registered. Do this without holding the prepare_lock, to
+	 * avoid the deadlock.
+	 */
+	hlist_for_each_entry(core, &clk_rpm_list, rpm_node)
+		core->rpm_got = !clk_unused_is_held(core) &&
+				!clk_pm_runtime_get(core);
+}
+
+/**
+ * clk_pm_runtime_put_all() - Runtime "put" all clk provider devices
+ *
+ * Put the runtime PM references taken in clk_pm_runtime_get_all() and release
+ * the 'clk_rpm_list_lock'.
+ */
+static void clk_pm_runtime_put_all(void)
+{
+	struct clk_core *core;
+
+	hlist_for_each_entry(core, &clk_rpm_list, rpm_node) {
+		if (core->rpm_got)
+			clk_pm_runtime_put(core);
+		core->rpm_got = false;
+	}
+	mutex_unlock(&clk_rpm_list_lock);
+}
+
+static void clk_pm_runtime_init(struct clk_core *core)
+{
+	if (core->rpm_enabled) {
+		mutex_lock(&clk_rpm_list_lock);
+		hlist_add_head(&core->rpm_node, &clk_rpm_list);
+		mutex_unlock(&clk_rpm_list_lock);
+	}
 }
 
 /***           locking             ***/
@@ -1353,7 +1428,8 @@ static void clk_unprepare_unused_subtree(struct clk_core *core)
 	if (core->flags & CLK_IGNORE_UNUSED)
 		return;
 
-	if (clk_pm_runtime_get(core))
+	/* the device has not resumed */
+	if (core->rpm_enabled && !core->rpm_got)
 		return;
 
 	if (clk_core_is_prepared(core)) {
@@ -1364,8 +1440,6 @@ static void clk_unprepare_unused_subtree(struct clk_core *core)
 			core->ops->unprepare(core->hw);
 		trace_clk_unprepare_complete(core);
 	}
-
-	clk_pm_runtime_put(core);
 }
 
 static void clk_disable_unused_subtree(struct clk_core *core)
@@ -1400,7 +1474,8 @@ static void clk_disable_unused_subtree(struct clk_core *core)
 	if (core->flags & CLK_OPS_PARENT_ENABLE)
 		clk_core_prepare_enable(core->parent);
 
-	if (clk_pm_runtime_get(core))
+	/* the device has not resumed */
+	if (core->rpm_enabled && !core->rpm_got)
 		goto unprepare_out;
 
 	flags = clk_enable_lock();
@@ -1427,7 +1502,6 @@ static void clk_disable_unused_subtree(struct clk_core *core)
 
 unlock_out:
 	clk_enable_unlock(flags);
-	clk_pm_runtime_put(core);
 unprepare_out:
 	if (core->flags & CLK_OPS_PARENT_ENABLE)
 		clk_core_disable_unprepare(core->parent);
@@ -1451,6 +1525,11 @@ static int clk_disable_unused(void)
 		return 0;
 	}
 
+	clk_pm_runtime_get_all();
+	/*
+	 * Grab the prepare lock to keep the clk topology stable while iterating
+	 * over clks.
+	 */
 	clk_prepare_lock();
 
 	hlist_for_each_entry(core, &clk_root_list, child_node)
@@ -1476,6 +1555,8 @@ static int clk_disable_unused(void)
 	mutex_unlock(&vdd_class_list_lock);
 
 	clk_prepare_unlock();
+
+	clk_pm_runtime_put_all();
 
 	return 0;
 }
@@ -4531,9 +4612,17 @@ struct clk *clk_register(struct device *dev, struct clk_hw *hw)
 		goto fail_parents;
 	}
 
+	clk_pm_runtime_init(core);
+
 	ret = __clk_core_init(core);
 	if (!ret)
 		return hw->clk;
+
+	if (core->rpm_enabled) {
+		mutex_lock(&clk_rpm_list_lock);
+		hlist_del_init(&core->rpm_node);
+		mutex_unlock(&clk_rpm_list_lock);
+	}
 
 	__clk_free_clk(hw->clk);
 	hw->clk = NULL;
@@ -4576,7 +4665,11 @@ static void __clk_release(struct kref *ref)
 	struct clk_core *core = container_of(ref, struct clk_core, ref);
 	int i = core->num_parents;
 
-	lockdep_assert_held(&prepare_lock);
+	if (core->rpm_enabled) {
+		mutex_lock(&clk_rpm_list_lock);
+		hlist_del_init(&core->rpm_node);
+		mutex_unlock(&clk_rpm_list_lock);
+	}
 
 	kfree(core->parents);
 	while (--i >= 0)
@@ -4700,7 +4793,10 @@ void clk_unregister(struct clk *clk)
 		pr_warn("%s: unregistering protected clock: %s\n",
 					__func__, clk->core->name);
 
+	clk_prepare_unlock();
+
 	kref_put(&clk->core->ref, __clk_release);
+	return;
 unlock:
 	clk_prepare_unlock();
 }
@@ -5038,10 +5134,10 @@ void __clk_put(struct clk *clk)
 	    clk->max_rate < clk->core->req_rate)
 		clk_core_set_rate_nolock(clk->core, clk->core->req_rate);
 
+	clk_prepare_unlock();
+
 	owner = clk->core->owner;
 	kref_put(&clk->core->ref, __clk_release);
-
-	clk_prepare_unlock();
 
 	module_put(owner);
 

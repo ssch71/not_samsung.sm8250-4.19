@@ -116,7 +116,8 @@ static u32 tcp_v6_init_seq(const struct sk_buff *skb)
 static u32 tcp_v6_init_ts_off(const struct net *net, const struct sk_buff *skb)
 {
 	return secure_tcpv6_ts_off(net, ipv6_hdr(skb)->daddr.s6_addr32,
-				   ipv6_hdr(skb)->saddr.s6_addr32);
+				   ipv6_hdr(skb)->saddr.s6_addr32,
+				   tcp_hdr(skb)->dest, tcp_hdr(skb)->source);
 }
 
 static int tcp_v6_pre_connect(struct sock *sk, struct sockaddr *uaddr,
@@ -316,7 +317,9 @@ static int tcp_v6_connect(struct sock *sk, struct sockaddr *uaddr,
 						    inet->inet_dport));
 		tp->tsoffset = secure_tcpv6_ts_off(sock_net(sk),
 						   np->saddr.s6_addr32,
-						   sk->sk_v6_daddr.s6_addr32);
+						   sk->sk_v6_daddr.s6_addr32,
+						   inet->inet_sport,
+						   inet->inet_dport);
 	}
 
 	if (tcp_fastopen_defer_connect(sk, &err))
@@ -1521,6 +1524,12 @@ process:
 		struct sock *nsk;
 
 		sk = req->rsk_listener;
+		if (hdr->hop_limit < READ_ONCE(inet6_sk(sk)->min_hopcount)) {
+			__NET_INC_STATS(net, LINUX_MIB_TCPMINTTLDROP);
+			sk_drops_add(sk, skb);
+			reqsk_put(req);
+			goto discard_it;
+		}
 		if (tcp_v6_inbound_md5_hash(sk, skb)) {
 			sk_drops_add(sk, skb);
 			reqsk_put(req);

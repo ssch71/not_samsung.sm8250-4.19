@@ -1799,6 +1799,8 @@ void unpriv_ebpf_notify(int new_state);
 #if defined(CONFIG_NET) && defined(CONFIG_BPF_SYSCALL)
 int bpf_prog_offload_init(struct bpf_prog *prog, union bpf_attr *attr);
 
+void bpf_prog_dev_bound_moved(struct bpf_prog *prog);
+
 static inline bool bpf_prog_is_dev_bound(const struct bpf_prog_aux *aux)
 {
 	return aux->offload_requested;
@@ -1816,6 +1818,10 @@ static inline int bpf_prog_offload_init(struct bpf_prog *prog,
 					union bpf_attr *attr)
 {
 	return -EOPNOTSUPP;
+}
+
+static inline void bpf_prog_dev_bound_moved(struct bpf_prog *prog)
+{
 }
 
 static inline bool bpf_prog_is_dev_bound(struct bpf_prog_aux *aux)

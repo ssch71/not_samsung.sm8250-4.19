@@ -1654,6 +1654,11 @@ int free_swap_and_cache(swp_entry_t entry)
 	if (non_swap_entry(entry))
 		return 1;
 
+	/*
+	 * After the entry is freed swapoff might succeed immediately, it waits
+	 * for us before it frees swap_map and cluster_info.
+	 */
+	rcu_read_lock();
 	p = _swap_info_get(entry);
 	if (p) {
 		count = __swap_entry_free(p, entry, 1);
@@ -1683,6 +1688,7 @@ int free_swap_and_cache(swp_entry_t entry)
 		unlock_page(page);
 		put_page(page);
 	}
+	rcu_read_unlock();
 	return p != NULL;
 }
 
@@ -2677,6 +2683,8 @@ SYSCALL_DEFINE1(swapoff, const char __user *, specialfile)
 	frontswap_invalidate_area(p->type);
 	frontswap_map_set(p, NULL);
 	mutex_unlock(&swapon_mutex);
+	/* wait for free_swap_and_cache() */
+	synchronize_rcu();
 	free_percpu(p->percpu_cluster);
 	p->percpu_cluster = NULL;
 	vfree(swap_map);

@@ -13,6 +13,7 @@
 
 #include "f2fs.h"
 #include "node.h"
+#include "xattr.h"
 #include "segment.h"
 #include "xattr.h"
 

@@ -1879,6 +1879,10 @@ struct cfg80211_scan_info {
  * @scan_start: time (in jiffies) when the scan started
  * @wdev: the wireless device to scan for
  * @info: (internal) information about completed scan
+ * @driver_owns: (internal) the request is handed to the driver, i.e. between
+ *	->scan() and cfg80211_scan_done()
+ * @stale: (internal) cfg80211 is done with the request but the driver still
+ *	owns it, cfg80211_scan_done() just frees it
  * @notified: (internal) scan request was notified as done or aborted
  * @no_cck: used to send probe requests at non CCK rate in 2GHz band
  * @mac_addr: MAC address used with randomisation
@@ -1911,6 +1915,8 @@ struct cfg80211_scan_request {
 	unsigned long scan_start;
 	struct cfg80211_scan_info info;
 	bool notified;
+	bool driver_owns;
+	bool stale;
 	bool no_cck;
 
 	/* keep last */

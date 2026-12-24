@@ -61,6 +61,18 @@ static bool __power_supply_is_supplied_by(struct power_supply *supplier,
 	return false;
 }
 
+/*
+ * Keep power_supply_unregister() from returning, and thus from letting the
+ * driver's data be freed, while the callback is running.
+ */
+static void __power_supply_external_power_changed(struct power_supply *psy)
+{
+	down_read(&psy->epc_sem);
+	if (!psy->removing)
+		psy->desc->external_power_changed(psy);
+	up_read(&psy->epc_sem);
+}
+
 static int __power_supply_changed_work(struct device *dev, void *data)
 {
 	struct power_supply *psy = data;
@@ -68,7 +80,7 @@ static int __power_supply_changed_work(struct device *dev, void *data)
 
 	if (__power_supply_is_supplied_by(psy, pst)) {
 		if (pst->desc->external_power_changed)
-			pst->desc->external_power_changed(pst);
+			__power_supply_external_power_changed(pst);
 	}
 
 	return 0;
@@ -178,7 +190,13 @@ static int __power_supply_populate_supplied_from(struct device *dev,
 		if (np == epsy->of_node) {
 			dev_info(&psy->dev, "%s: Found supply : %s\n",
 				psy->desc->name, epsy->desc->name);
-			psy->supplied_from[i-1] = (char *)epsy->desc->name;
+			psy->supplied_from[i-1] = devm_kstrdup(&psy->dev,
+							       epsy->desc->name,
+							       GFP_KERNEL);
+			if (!psy->supplied_from[i-1]) {
+				of_node_put(np);
+				return -ENOMEM;
+			}
 			psy->num_supplies++;
 			of_node_put(np);
 			break;
@@ -667,7 +685,7 @@ void power_supply_external_power_changed(struct power_supply *psy)
 			!psy->desc->external_power_changed)
 		return;
 
-	psy->desc->external_power_changed(psy);
+	__power_supply_external_power_changed(psy);
 }
 EXPORT_SYMBOL_GPL(power_supply_external_power_changed);
 
@@ -912,6 +930,7 @@ __power_supply_register(struct device *parent,
 	}
 
 	spin_lock_init(&psy->changed_lock);
+	init_rwsem(&psy->epc_sem);
 	rc = device_add(dev);
 	if (rc)
 		goto device_add_failed;
@@ -1092,7 +1111,17 @@ EXPORT_SYMBOL_GPL(devm_power_supply_register_no_ws);
 void power_supply_unregister(struct power_supply *psy)
 {
 	WARN_ON(atomic_dec_return(&psy->use_cnt));
+
+	/*
+	 * Publish ->removing so that no new ->external_power_changed() call can
+	 * start, and wait via semaphore for one that is already running: it may
+	 * be a supplier's changed_work, which cancel_work_sync() below does not
+	 * cover.
+	 */
+	down_write(&psy->epc_sem);
 	psy->removing = true;
+	up_write(&psy->epc_sem);
+
 	cancel_work_sync(&psy->changed_work);
 	cancel_delayed_work_sync(&psy->deferred_register_work);
 	sysfs_remove_link(&psy->dev.kobj, "powers");

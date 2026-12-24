@@ -163,7 +163,22 @@ _decode_session6(struct sk_buff *skb, struct flowi *fl, int reverse)
 
 		switch (nexthdr) {
 		case NEXTHDR_FRAGMENT:
-			onlyproto = 1;
+			/* An atomic fragment has the whole packet. */
+			if (nh + offset + sizeof(struct frag_hdr) < skb->data ||
+			    pskb_may_pull(skb, nh + offset +
+					  sizeof(struct frag_hdr) - skb->data)) {
+				const struct frag_hdr *fh;
+
+				nh = skb_network_header(skb);
+				exthdr = (struct ipv6_opt_hdr *)(nh + offset);
+				fh = (const struct frag_hdr *)exthdr;
+				if (fh->frag_off & htons(IP6_OFFSET | IP6_MF))
+					onlyproto = 1;
+			} else {
+				nh = skb_network_header(skb);
+				exthdr = (struct ipv6_opt_hdr *)(nh + offset);
+				onlyproto = 1;
+			}
 			fallthrough;
 		case NEXTHDR_ROUTING:
 		case NEXTHDR_HOP:

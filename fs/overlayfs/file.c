@@ -10,6 +10,7 @@
 #include <linux/file.h>
 #include <linux/mount.h>
 #include <linux/xattr.h>
+#include <linux/security.h>
 #include <linux/uio.h>
 #include <linux/uaccess.h>
 #include <linux/mm.h>
@@ -331,7 +332,9 @@ static int ovl_mmap(struct file *file, struct vm_area_struct *vma)
 	vma_set_file(vma, realfile);
 
 	old_cred = ovl_override_creds(file_inode(file)->i_sb);
-	ret = call_mmap(vma->vm_file, vma);
+	ret = security_mmap_backing_file(vma, realfile, file);
+	if (!ret)
+		ret = call_mmap(vma->vm_file, vma);
 	ovl_revert_creds(old_cred);
 
 	ovl_file_accessed(file);

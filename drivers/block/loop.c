@@ -1638,6 +1638,30 @@ static int lo_simple_ioctl(struct loop_device *lo, unsigned int cmd,
 	return err;
 }
 
+/*
+ * If we don't hold exclusive handle for the device, upgrade to it here to avoid
+ * changing device under exclusive owner.
+ */
+static int loop_set_block_size_claimed(struct loop_device *lo, fmode_t mode,
+				       struct block_device *bdev,
+				       unsigned long arg)
+{
+	int err;
+
+	if (!(mode & FMODE_EXCL)) {
+		err = blkdev_get(bdgrab(bdev), mode | FMODE_EXCL,
+				 loop_set_block_size);
+		if (err)
+			return err;
+	}
+
+	err = lo_simple_ioctl(lo, LOOP_SET_BLOCK_SIZE, arg);
+
+	if (!(mode & FMODE_EXCL))
+		blkdev_put(bdev, mode | FMODE_EXCL);
+	return err;
+}
+
 static int lo_ioctl(struct block_device *bdev, fmode_t mode,
 	unsigned int cmd, unsigned long arg)
 {
@@ -1687,9 +1711,12 @@ static int lo_ioctl(struct block_device *bdev, fmode_t mode,
 		break;
 	case LOOP_GET_STATUS64:
 		return loop_get_status64(lo, argp);
+	case LOOP_SET_BLOCK_SIZE:
+		if (!(mode & FMODE_WRITE) && !capable(CAP_SYS_ADMIN))
+			return -EPERM;
+		return loop_set_block_size_claimed(lo, mode, bdev, arg);
 	case LOOP_SET_CAPACITY:
 	case LOOP_SET_DIRECT_IO:
-	case LOOP_SET_BLOCK_SIZE:
 		if (!(mode & FMODE_WRITE) && !capable(CAP_SYS_ADMIN))
 			return -EPERM;
 		/* Fall through */

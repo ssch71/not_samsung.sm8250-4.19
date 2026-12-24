@@ -71,16 +71,10 @@ void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	if (entry->bridge_dev)
 		dev_put(entry->bridge_dev);
-	if (entry->skb->nf_bridge) {
-		struct net_device *physdev;
-
-		physdev = nf_bridge_get_physindev(entry->skb);
-		if (physdev)
-			dev_put(physdev);
-		physdev = nf_bridge_get_physoutdev(entry->skb);
-		if (physdev)
-			dev_put(physdev);
-	}
+	if (entry->physin)
+		dev_put(entry->physin);
+	if (entry->physout)
+		dev_put(entry->physout);
 #endif
 }
 EXPORT_SYMBOL_GPL(nf_queue_entry_release_refs);
@@ -89,6 +83,15 @@ EXPORT_SYMBOL_GPL(nf_queue_entry_release_refs);
 bool nf_queue_entry_get_refs(struct nf_queue_entry *entry)
 {
 	struct nf_hook_state *state = &entry->state;
+
+#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+	entry->physin = nf_bridge_get_physindev(entry->skb, state->net);
+	entry->physout = nf_bridge_get_physoutdev(entry->skb);
+	/* the bridge port is gone */
+	if (!entry->physin && entry->skb->nf_bridge &&
+	    entry->skb->nf_bridge->physinif)
+		return false;
+#endif
 
 	if (state->sk && !refcount_inc_not_zero(&state->sk->sk_refcnt))
 		return false;
@@ -102,16 +105,10 @@ bool nf_queue_entry_get_refs(struct nf_queue_entry *entry)
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	if (entry->bridge_dev)
 		dev_hold(entry->bridge_dev);
-	if (entry->skb->nf_bridge) {
-		struct net_device *physdev;
-
-		physdev = nf_bridge_get_physindev(entry->skb);
-		if (physdev)
-			dev_hold(physdev);
-		physdev = nf_bridge_get_physoutdev(entry->skb);
-		if (physdev)
-			dev_hold(physdev);
-	}
+	if (entry->physin)
+		dev_hold(entry->physin);
+	if (entry->physout)
+		dev_hold(entry->physout);
 #endif
 	return true;
 }

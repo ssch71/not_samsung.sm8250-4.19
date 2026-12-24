@@ -505,6 +505,14 @@
  *	Check permissions for a mmap operation at @addr.
  *	@addr contains virtual address that will be used for the operation.
  *	Return 0 if permission is granted.
+ * @mmap_backing_file:
+ *	Check permissions for a mmap operation on a backing file of a stacked
+ *	filesystem.  It is called after mmap_file, which has checked the user
+ *	file, and @vma->vm_file is @backing_file already.
+ *	@vma contains the memory region.
+ *	@backing_file contains the file of the underlying filesystem.
+ *	@user_file contains the file that the user has opened.
+ *	Return 0 if permission is granted.
  * @mmap_file :
  *	Check permissions for a mmap operation.  The @file may be NULL, e.g.
  *	if mapping anonymous memory.

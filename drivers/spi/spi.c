@@ -2436,6 +2436,9 @@ int spi_controller_suspend(struct spi_controller *ctlr)
 {
 	int ret;
 
+	if (ctlr->cur_msg && spi_controller_is_slave(ctlr) && ctlr->slave_abort)
+		ctlr->slave_abort(ctlr);
+
 	/* Basically no-ops for non-queued controllers */
 	if (!ctlr->queued)
 		return 0;

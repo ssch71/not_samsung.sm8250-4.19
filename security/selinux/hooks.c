@@ -1696,22 +1696,35 @@ static int bpf_fd_pass(struct file *file, u32 sid);
    has the same SID as the process.  If av is zero, then
    access to the file is not checked, e.g. for cases
    where only the descriptor is affected like seek. */
-static int file_has_perm(const struct cred *cred,
-			 struct file *file,
-			 u32 av)
+static int __file_has_perm(const struct cred *cred,
+			   struct file *file,
+			   u32 av, bool bf_user_file)
 {
 	struct file_security_struct *fsec = selinux_file(file);
-	struct inode *inode = file_inode(file);
+	struct inode *inode;
 	struct common_audit_data ad;
 	u32 sid = cred_sid(cred);
+	u32 fd_sid;
 	int rc;
 
-	ad.type = LSM_AUDIT_DATA_FILE;
-	ad.u.file = file;
+	if (bf_user_file) {
+		/* the file that the user has opened, not the one below it */
+		fd_sid = fsec->uf_sid;
+		inode = d_inode(file->f_path.dentry);
 
-	if (sid != fsec->sid) {
+		ad.type = LSM_AUDIT_DATA_PATH;
+		ad.u.path = file->f_path;
+	} else {
+		fd_sid = fsec->sid;
+		inode = file_inode(file);
+
+		ad.type = LSM_AUDIT_DATA_FILE;
+		ad.u.file = file;
+	}
+
+	if (sid != fd_sid) {
 		rc = avc_has_perm(&selinux_state,
-				  sid, fsec->sid,
+				  sid, fd_sid,
 				  SECCLASS_FD,
 				  FD__USE,
 				  &ad);
@@ -1732,6 +1745,11 @@ static int file_has_perm(const struct cred *cred,
 
 out:
 	return rc;
+}
+
+static int file_has_perm(const struct cred *cred, struct file *file, u32 av)
+{
+	return __file_has_perm(cred, file, av, false);
 }
 
 /*
@@ -3632,14 +3650,20 @@ static int selinux_file_ioctl_compat(struct file *file, unsigned int cmd,
 
 static int default_noexec __ro_after_init;
 
-static int file_map_prot_check(struct file *file, unsigned long prot, int shared)
+static int __file_map_prot_check(const struct cred *cred, struct file *file,
+				 unsigned long prot, int shared,
+				 bool bf_user_file)
 {
-	const struct cred *cred = current_cred();
+	struct inode *inode = NULL;
 	u32 sid = cred_sid(cred);
 	int rc = 0;
 
+	if (file)
+		inode = bf_user_file ? d_inode(file->f_path.dentry) :
+				       file_inode(file);
+
 	if (default_noexec &&
-	    (prot & PROT_EXEC) && (!file || IS_PRIVATE(file_inode(file)) ||
+	    (prot & PROT_EXEC) && (!file || IS_PRIVATE(inode) ||
 				   (!shared && (prot & PROT_WRITE)))) {
 		/*
 		 * We are making executable an anonymous mapping or a
@@ -3664,11 +3688,17 @@ static int file_map_prot_check(struct file *file, unsigned long prot, int shared
 		if (prot & PROT_EXEC)
 			av |= FILE__EXECUTE;
 
-		return file_has_perm(cred, file, av);
+		return __file_has_perm(cred, file, av, bf_user_file);
 	}
 
 error:
 	return rc;
+}
+
+static int file_map_prot_check(const struct cred *cred, struct file *file,
+			       unsigned long prot, int shared)
+{
+	return __file_map_prot_check(cred, file, prot, shared, false);
 }
 
 static int selinux_mmap_addr(unsigned long addr)
@@ -3704,9 +3734,48 @@ static int selinux_mmap_file(struct file *file, unsigned long reqprot,
 	if (selinux_state.checkreqprot)
 		prot = reqprot;
 
-	return file_map_prot_check(file, prot,
+	return file_map_prot_check(current_cred(), file, prot,
 				   (map_type == MAP_SHARED ||
 				    map_type == MAP_SHARED_VALIDATE));
+}
+
+/*
+ * Called after selinux_mmap_file() on stacked filesystems: access to the user
+ * file is authorized, vma->vm_file is the backing file.  Check that the
+ * credentials it was opened with may map it, and remember the sid of the user
+ * file for mprotect().
+ */
+static int selinux_mmap_backing_file(struct vm_area_struct *vma,
+				     struct file *backing_file,
+				     struct file *user_file)
+{
+	struct file_security_struct *bfsec = selinux_file(backing_file);
+	struct file_security_struct *ufsec = selinux_file(user_file);
+	/* the credentials of the caller with override_creds=off */
+	const struct cred *cred = current_cred();
+	struct common_audit_data ad;
+	unsigned long prot = 0;
+	int rc;
+
+	/* always the same value for a backing file */
+	WRITE_ONCE(bfsec->uf_creds, cred == backing_file->f_cred);
+	WRITE_ONCE(bfsec->uf_sid, ufsec->sid);
+
+	ad.type = LSM_AUDIT_DATA_FILE;
+	ad.u.file = backing_file;
+	rc = inode_has_perm(cred, file_inode(backing_file), FILE__MAP, &ad);
+	if (rc)
+		return rc;
+
+	if (vma->vm_flags & VM_READ)
+		prot |= PROT_READ;
+	if (vma->vm_flags & VM_WRITE)
+		prot |= PROT_WRITE;
+	if (vma->vm_flags & VM_EXEC)
+		prot |= PROT_EXEC;
+
+	return file_map_prot_check(cred, backing_file, prot,
+				   !!(vma->vm_flags & VM_SHARED));
 }
 
 static int selinux_file_mprotect(struct vm_area_struct *vma,
@@ -3715,13 +3784,21 @@ static int selinux_file_mprotect(struct vm_area_struct *vma,
 {
 	const struct cred *cred = current_cred();
 	u32 sid = cred_sid(cred);
+	struct file *file = vma->vm_file;
+	struct file_security_struct *fsec = file ? selinux_file(file) : NULL;
+	bool backing_file = fsec && READ_ONCE(fsec->uf_sid);
+	const struct cred *bcred = cred;
+	int shared = !!(vma->vm_flags & VM_SHARED);
+	int rc = 0;
+
+	if (backing_file && READ_ONCE(fsec->uf_creds))
+		bcred = file->f_cred;
 
 	if (selinux_state.checkreqprot)
 		prot = reqprot;
 
 	if (default_noexec &&
 	    (prot & PROT_EXEC) && !(vma->vm_flags & VM_EXEC)) {
-		int rc = 0;
 		if (vma->vm_start >= vma->vm_mm->start_brk &&
 		    vma->vm_end <= vma->vm_mm->brk) {
 			rc = avc_has_perm(&selinux_state,
@@ -3742,13 +3819,20 @@ static int selinux_file_mprotect(struct vm_area_struct *vma,
 			 * modified content.  This typically should only
 			 * occur for text relocations.
 			 */
-			rc = file_has_perm(cred, vma->vm_file, FILE__EXECMOD);
+			rc = __file_has_perm(cred, file, FILE__EXECMOD,
+					     backing_file);
+			if (!rc && backing_file)
+				rc = file_has_perm(bcred, file,
+						   FILE__EXECMOD);
 		}
 		if (rc)
 			return rc;
 	}
 
-	return file_map_prot_check(vma->vm_file, prot, vma->vm_flags&VM_SHARED);
+	rc = __file_map_prot_check(cred, file, prot, shared, backing_file);
+	if (!rc && backing_file)
+		rc = file_map_prot_check(bcred, file, prot, shared);
+	return rc;
 }
 
 static int selinux_file_lock(struct file *file, unsigned int cmd)
@@ -7066,6 +7150,7 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
 	LSM_HOOK_INIT(file_ioctl, selinux_file_ioctl),
 	LSM_HOOK_INIT(file_ioctl_compat, selinux_file_ioctl_compat),
 	LSM_HOOK_INIT(mmap_file, selinux_mmap_file),
+	LSM_HOOK_INIT(mmap_backing_file, selinux_mmap_backing_file),
 	LSM_HOOK_INIT(mmap_addr, selinux_mmap_addr),
 	LSM_HOOK_INIT(file_mprotect, selinux_file_mprotect),
 	LSM_HOOK_INIT(file_lock, selinux_file_lock),

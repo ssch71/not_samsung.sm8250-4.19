@@ -1605,6 +1605,7 @@ int hid_report_raw_event(struct hid_device *hid, int type, u8 *data, u32 size,
 	unsigned int a;
 	u32 rsize, csize = size;
 	u8 *cdata = data;
+	u8 *padded = NULL;
 	int ret = 0;
 	
 	if (report_enum->numbered && size < 1) {
@@ -1643,7 +1644,15 @@ int hid_report_raw_event(struct hid_device *hid, int type, u8 *data, u32 size,
 	if (csize < rsize) {
 		dbg_hid("report %d is too short, (%d < %d)\n", report->id,
 				csize, rsize);
-		memset(cdata + csize, 0, rsize - csize);
+		/*
+		 * The caller has not said how big its buffer is, so the rest of
+		 * the report must not be cleared there.
+		 */
+		padded = kzalloc(rsize, GFP_ATOMIC);
+		if (!padded)
+			return -ENOMEM;
+		memcpy(padded, cdata, csize);
+		cdata = padded;
 	}
 
 	if ((hid->claimed & HID_CLAIMED_HIDDEV) && hid->hiddev_report_event)
@@ -1665,6 +1674,7 @@ int hid_report_raw_event(struct hid_device *hid, int type, u8 *data, u32 size,
 	if (hid->claimed & HID_CLAIMED_INPUT)
 		hidinput_report_event(hid, report);
 out:
+	kfree(padded);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(hid_report_raw_event);

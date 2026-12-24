@@ -151,8 +151,10 @@ static void __cpu_map_ring_cleanup(struct ptr_ring *ring)
 	struct xdp_frame *xdpf;
 
 	while ((xdpf = ptr_ring_consume(ring)))
-		if (WARN_ON_ONCE(xdpf))
+		if (WARN_ON_ONCE(xdpf)) {
+			dev_put(xdpf->dev_rx);
 			xdp_return_frame(xdpf);
+		}
 }
 
 static void put_cpu_map_entry(struct bpf_cpu_map_entry *rcpu)
@@ -256,6 +258,7 @@ static int cpu_map_kthread_run(void *data)
 		gfp_t gfp = __GFP_ZERO | GFP_ATOMIC;
 		unsigned int drops = 0, sched = 0;
 		void *frames[CPUMAP_BATCH];
+		struct net_device *held[CPUMAP_BATCH];
 		void *skbs[CPUMAP_BATCH];
 		int i, n, m, nframes;
 
@@ -285,6 +288,8 @@ static int cpu_map_kthread_run(void *data)
 		for (i = 0; i < n; i++) {
 			void *f = frames[i];
 			struct page *page = virt_to_page(f);
+
+			held[i] = ((struct xdp_frame *)f)->dev_rx;
 
 			/* Bring struct page memory area to curr CPU. Read by
 			 * build_skb_around via page_is_pfmemalloc(), and when
@@ -322,6 +327,9 @@ static int cpu_map_kthread_run(void *data)
 			if (ret == NET_RX_DROP)
 				drops++;
 		}
+		for (i = 0; i < n; i++)
+			dev_put(held[i]);
+
 		/* Feedback loop via tracepoint */
 		trace_xdp_cpumap_kthread(rcpu->map_id, n, drops, sched, &stats);
 
@@ -633,12 +641,14 @@ static void bq_flush_to_queue(struct xdp_bulk_queue *bq)
 
 	for (i = 0; i < bq->count; i++) {
 		struct xdp_frame *xdpf = bq->q[i];
-		int err;
 
-		err = __ptr_ring_produce(q, xdpf);
-		if (err) {
+		if (__ptr_ring_full(q)) {
 			drops++;
 			xdp_return_frame_rx_napi(xdpf);
+		} else {
+			/* The device cannot go before the flush, from now on it can */
+			dev_hold(xdpf->dev_rx);
+			__ptr_ring_produce(q, xdpf);
 		}
 		processed++;
 	}

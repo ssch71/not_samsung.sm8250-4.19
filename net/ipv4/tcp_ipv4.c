@@ -107,7 +107,8 @@ static u32 tcp_v4_init_seq(const struct sk_buff *skb)
 
 static u32 tcp_v4_init_ts_off(const struct net *net, const struct sk_buff *skb)
 {
-	return secure_tcp_ts_off(net, ip_hdr(skb)->daddr, ip_hdr(skb)->saddr);
+	return secure_tcp_ts_off(net, ip_hdr(skb)->daddr, ip_hdr(skb)->saddr,
+				 tcp_hdr(skb)->dest, tcp_hdr(skb)->source);
 }
 
 int tcp_twsk_unique(struct sock *sk, struct sock *sktw, void *twp)
@@ -316,7 +317,9 @@ int tcp_v4_connect(struct sock *sk, struct sockaddr *uaddr, int addr_len)
 						  usin->sin_port));
 		tp->tsoffset = secure_tcp_ts_off(sock_net(sk),
 						 inet->inet_saddr,
-						 inet->inet_daddr);
+						 inet->inet_daddr,
+						 inet->inet_sport,
+						 usin->sin_port);
 	}
 
 	inet->inet_id = prandom_u32();
@@ -1811,6 +1814,12 @@ process:
 		struct sock *nsk;
 
 		sk = req->rsk_listener;
+		if (unlikely(iph->ttl < READ_ONCE(inet_sk(sk)->min_ttl))) {
+			__NET_INC_STATS(net, LINUX_MIB_TCPMINTTLDROP);
+			sk_drops_add(sk, skb);
+			reqsk_put(req);
+			goto discard_it;
+		}
 		if (unlikely(tcp_v4_inbound_md5_hash(sk, skb))) {
 			sk_drops_add(sk, skb);
 			reqsk_put(req);

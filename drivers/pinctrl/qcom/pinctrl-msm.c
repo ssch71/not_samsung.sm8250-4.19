@@ -1205,6 +1205,10 @@ static int msm_gpio_irq_set_type(struct irq_data *d, unsigned int type)
 	if (test_bit(d->hwirq, pctrl->wakeup_masked_irqs))
 		return 0;
 
+	/* a pin that cannot be an interrupt */
+	if (g->intr_detection_width != 1 && g->intr_detection_width != 2)
+		return -EINVAL;
+
 	raw_spin_lock_irqsave(&pctrl->lock, flags);
 
 	/*

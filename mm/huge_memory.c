@@ -1732,6 +1732,16 @@ bool madvise_free_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 		goto out_unlocked;
 	}
 
+	/*
+	 * Check under the page lock that there are no references from swap
+	 * entries.
+	 */
+	if (total_mapcount(page) != 1 ||
+	    (PageSwapCache(page) && !try_to_free_swap(page))) {
+		unlock_page(page);
+		goto out;
+	}
+
 	if (PageDirty(page))
 		ClearPageDirty(page);
 	unlock_page(page);

@@ -650,20 +650,29 @@ done_mutex:
 	return ret;
 }
 
+/* Two opens must not both leave FFS_DEACTIVATED. */
+static DEFINE_MUTEX(ffs_open_mutex);
+
 static int ffs_ep0_open(struct inode *inode, struct file *file)
 {
-	struct ffs_data *ffs = inode->i_private;
+	struct ffs_data *ffs = inode->i_sb->s_fs_info;
 
 	ENTER();
 
 	ffs_log("state %d setup_state %d flags %lu opened %d", ffs->state,
 		ffs->setup_state, ffs->flags, atomic_read(&ffs->opened));
 
-	if (unlikely(ffs->state == FFS_CLOSING))
+	/* not ffs->mutex, a read of ep0 holds it while it waits for an event */
+	mutex_lock(&ffs_open_mutex);
+	ffs_data_opened(ffs);
+	if (unlikely(ffs->state == FFS_CLOSING)) {
+		ffs_data_closed(ffs);
+		mutex_unlock(&ffs_open_mutex);
 		return -EBUSY;
+	}
+	mutex_unlock(&ffs_open_mutex);
 
 	file->private_data = ffs;
-	ffs_data_opened(ffs);
 
 	return stream_open(inode, file);
 }
@@ -1200,20 +1209,30 @@ error:
 static int
 ffs_epfile_open(struct inode *inode, struct file *file)
 {
-	struct ffs_epfile *epfile = inode->i_private;
-	struct ffs_data *ffs = epfile->ffs;
+	struct ffs_data *ffs = inode->i_sb->s_fs_info;
+	struct ffs_epfile *epfile;
 
 	ENTER();
 
-	ffs_log("%s: state %d setup_state %d flag %lu opened %u",
-		epfile->name, epfile->ffs->state, epfile->ffs->setup_state,
-		epfile->ffs->flags, atomic_read(&epfile->opened));
+	ffs_log("state %d setup_state %d flags %lu opened %d", ffs->state,
+		ffs->setup_state, ffs->flags, atomic_read(&ffs->opened));
 
-	if (WARN_ON(epfile->ffs->state != FFS_ACTIVE))
+	/* as long as we have it open nobody else resets it */
+	if (!atomic_inc_not_zero(&ffs->opened))
 		return -ENODEV;
+	refcount_inc(&ffs->ref);
+	/*
+	 * we want the state to be FFS_ACTIVE; FFS_ACTIVE alone is
+	 * not enough, though - we might have been through FFS_CLOSING
+	 * and back to FFS_ACTIVE, with our file already removed.
+	 */
+	epfile = smp_load_acquire(&inode->i_private);
+	if (unlikely(ffs->state != FFS_ACTIVE || !epfile)) {
+		ffs_data_closed(ffs);
+		return -ENODEV;
+	}
 
 	file->private_data = epfile;
-	ffs_data_opened(epfile->ffs);
 	atomic_inc(&epfile->opened);
 
 	return stream_open(inode, file);
@@ -1360,7 +1379,7 @@ static ssize_t ffs_epfile_read_iter(struct kiocb *kiocb, struct iov_iter *to)
 static int
 ffs_epfile_release(struct inode *inode, struct file *file)
 {
-	struct ffs_epfile *epfile = inode->i_private;
+	struct ffs_epfile *epfile = file->private_data;
 
 	ENTER();
 
@@ -2116,6 +2135,9 @@ static void ffs_epfiles_destroy(struct ffs_epfile *epfiles, unsigned count)
 		BUG_ON(mutex_is_locked(&epfile->mutex));
 		__ffs_epfile_read_buffer_free(epfile);
 		if (epfile->dentry) {
+			/* pairs with the acquire in ffs_epfile_open() */
+			smp_store_release(&d_inode(epfile->dentry)->i_private,
+					  NULL);
 			d_delete(epfile->dentry);
 			dput(epfile->dentry);
 			epfile->dentry = NULL;

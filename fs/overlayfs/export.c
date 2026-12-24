@@ -711,7 +711,7 @@ static struct dentry *ovl_lower_fh_to_d(struct super_block *sb,
 	struct inode *inode;
 	int err;
 
-	/* First lookup overlay inode in inode cache by origin fh */
+	/* First lookup overlay inode in inode cache by origin */
 	err = ovl_check_origin_fh(ofs, fh, false, NULL, &stack);
 	if (err)
 		return ERR_PTR(err);
@@ -732,7 +732,7 @@ static struct dentry *ovl_lower_fh_to_d(struct super_block *sb,
 
 	/* Then lookup indexed upper/whiteout by origin fh */
 	if (ofs->indexdir) {
-		index = ovl_get_index_fh(ofs, fh);
+		index = ovl_get_index_origin(ofs, origin.dentry);
 		err = PTR_ERR(index);
 		if (IS_ERR(index)) {
 			index = NULL;

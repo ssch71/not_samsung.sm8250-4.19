@@ -394,6 +394,18 @@ static bool cfg80211_bss_expire_oldest(struct cfg80211_registered_device *rdev)
 	return ret;
 }
 
+/*
+ * Release the scan request, but free it only if the driver is also done,
+ * e.g. mac80211 may cancel it asynchronously and still use it.
+ */
+static void cfg80211_put_scan_req(struct cfg80211_scan_request *req)
+{
+	if (req->driver_owns)
+		req->stale = true;
+	else
+		kfree(req);
+}
+
 void ___cfg80211_scan_done(struct cfg80211_registered_device *rdev,
 			   bool send_message)
 {
@@ -448,7 +460,7 @@ void ___cfg80211_scan_done(struct cfg80211_registered_device *rdev,
 		dev_put(wdev->netdev);
 
 	rdev->scan_req = NULL;
-	kfree(request);
+	cfg80211_put_scan_req(request);
 
 	if (!send_message)
 		rdev->scan_msg = msg;
@@ -472,6 +484,18 @@ void cfg80211_scan_done(struct cfg80211_scan_request *request,
 			struct cfg80211_scan_info *info)
 {
 	trace_cfg80211_scan_done(request, info);
+
+	request->driver_owns = false;
+
+	if (request->stale) {
+		/*
+		 * The scan is already completed as far as we're concerned,
+		 * it was just kept around for the driver - done now, free it.
+		 */
+		kfree(request);
+		return;
+	}
+
 	WARN_ON(request != wiphy_to_rdev(request->wiphy)->scan_req);
 
 	request->info = *info;
