@@ -1298,6 +1298,15 @@ static void sec_ts_read_event(struct sec_ts_data *ts)
 				ts->coord[t_id].y = (p_event_coord->y_11_4 << 4) | (p_event_coord->y_3_0);
 				ts->coord[t_id].z = p_event_coord->z & 0x3F;
 				ts->coord[t_id].ttype = p_event_coord->ttype_3_2 << 2 | p_event_coord->ttype_1_0 << 0;
+
+				/*
+				 * Replacement panels report a new touch as a flip
+				 * cover touch. Without a closed cover it is a finger.
+				 */
+				if (ts->coord[t_id].ttype == SEC_TS_TOUCHTYPE_FLIPCOVER &&
+						!(ts->touch_functions & SEC_TS_BIT_SETFUNC_COVER))
+					ts->coord[t_id].ttype = SEC_TS_TOUCHTYPE_NORMAL;
+
 				ts->coord[t_id].major = p_event_coord->major;
 				ts->coord[t_id].minor = p_event_coord->minor;
 
@@ -1327,7 +1336,10 @@ static void sec_ts_read_event(struct sec_ts_data *ts)
 						input_report_abs(ts->input_dev, ABS_MT_CUSTOM, 0);
 						input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, 0);
 
-						if (ts->touch_count > 0)
+						/* such panels also repeat the release */
+						if (ts->touch_count > 0 &&
+								pre_action != SEC_TS_COORDINATE_ACTION_NONE &&
+								pre_action != SEC_TS_COORDINATE_ACTION_RELEASE)
 							ts->touch_count--;
 						if (ts->touch_count == 0) {
 							input_report_key(ts->input_dev, BTN_TOUCH, 0);
@@ -1369,7 +1381,9 @@ static void sec_ts_read_event(struct sec_ts_data *ts)
 						ts->coord[t_id].max_strength = 0;
 						ts->coord[t_id].hover_id_num = 0;
 					} else if (ts->coord[t_id].action == SEC_TS_COORDINATE_ACTION_PRESS) {
-						ts->touch_count++;
+						if (pre_action == SEC_TS_COORDINATE_ACTION_NONE ||
+								pre_action == SEC_TS_COORDINATE_ACTION_RELEASE)
+							ts->touch_count++;
 						ts->all_finger_count++;
 						ts->coord[t_id].max_energy_x = 0;
 						ts->coord[t_id].max_energy_y = 0;
