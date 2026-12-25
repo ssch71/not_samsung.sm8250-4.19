@@ -742,6 +742,7 @@ struct sec_ts_data {
 	long prox_power_off;
 
 	int touch_count;
+	bool replacement_panel;
 	int tx_count;
 	int rx_count;
 	int i2c_burstmax;

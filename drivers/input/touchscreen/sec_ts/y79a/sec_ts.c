@@ -1302,10 +1302,28 @@ static void sec_ts_read_event(struct sec_ts_data *ts)
 				/*
 				 * Replacement panels report a new touch as a flip
 				 * cover touch. Without a closed cover it is a finger.
+				 * They also report two fingers as two palms, which
+				 * makes the framework cancel both touches, and go on
+				 * repeating the release of a finger.
 				 */
 				if (ts->coord[t_id].ttype == SEC_TS_TOUCHTYPE_FLIPCOVER &&
-						!(ts->touch_functions & SEC_TS_BIT_SETFUNC_COVER))
+						!(ts->touch_functions & SEC_TS_BIT_SETFUNC_COVER)) {
+					if (!ts->replacement_panel)
+						input_info(true, &ts->client->dev,
+								"%s: replacement panel\n", __func__);
+					ts->replacement_panel = true;
 					ts->coord[t_id].ttype = SEC_TS_TOUCHTYPE_NORMAL;
+				}
+				if (ts->replacement_panel) {
+					if (ts->coord[t_id].ttype == SEC_TS_TOUCHTYPE_PALM)
+						ts->coord[t_id].ttype = SEC_TS_TOUCHTYPE_NORMAL;
+					if (ts->coord[t_id].action == SEC_TS_COORDINATE_ACTION_RELEASE &&
+							(pre_action == SEC_TS_COORDINATE_ACTION_NONE ||
+							 pre_action == SEC_TS_COORDINATE_ACTION_RELEASE)) {
+						ts->coord[t_id].action = SEC_TS_COORDINATE_ACTION_NONE;
+						break;
+					}
+				}
 
 				ts->coord[t_id].major = p_event_coord->major;
 				ts->coord[t_id].minor = p_event_coord->minor;
@@ -1336,7 +1354,6 @@ static void sec_ts_read_event(struct sec_ts_data *ts)
 						input_report_abs(ts->input_dev, ABS_MT_CUSTOM, 0);
 						input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, 0);
 
-						/* such panels also repeat the release */
 						if (ts->touch_count > 0 &&
 								pre_action != SEC_TS_COORDINATE_ACTION_NONE &&
 								pre_action != SEC_TS_COORDINATE_ACTION_RELEASE)
