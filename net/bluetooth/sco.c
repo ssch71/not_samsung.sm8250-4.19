@@ -306,14 +306,6 @@ static int sco_send_frame(struct sock *sk, struct sk_buff *skb)
 	return len;
 }
 
-static struct sock *sco_sock_hold(struct sco_conn *conn)
-{
-	if (conn->sk)
-		sock_hold(conn->sk);
-
-	return conn->sk;
-}
-
 static void sco_recv_frame(struct sco_conn *conn, struct sk_buff *skb)
 {
 	struct sock *sk;
