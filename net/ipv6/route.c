@@ -446,6 +446,7 @@ struct fib6_info *fib6_multipath_select(const struct net *net,
 					const struct sk_buff *skb,
 					int strict)
 {
+	const struct fib6_info *first = match;
 	struct fib6_info *sibling;
 
 	/* We might have already computed the hash for ICMPv6 errors. In such
@@ -460,6 +461,10 @@ struct fib6_info *fib6_multipath_select(const struct net *net,
 	list_for_each_entry_rcu(sibling, &match->fib6_siblings,
 				fib6_siblings) {
 		int nh_upper_bound;
+
+		/* A removed route is not on the list that it still points to */
+		if (!READ_ONCE(first->fib6_nsiblings))
+			break;
 
 		nh_upper_bound = atomic_read(&sibling->fib6_nh.nh_upper_bound);
 		if (fl6->mp_hash > nh_upper_bound)
@@ -4898,6 +4903,10 @@ static int rt6_fill_node(struct net *net, struct sk_buff *skb,
 
 		list_for_each_entry_rcu(sibling, &rt->fib6_siblings,
 					fib6_siblings) {
+			/* removed, this would not come back to rt */
+			if (!READ_ONCE(rt->fib6_nsiblings))
+				break;
+
 			if (rt6_add_nexthop(skb, sibling) < 0) {
 				rcu_read_unlock();
 				goto nla_put_failure;
