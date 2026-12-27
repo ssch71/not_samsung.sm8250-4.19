@@ -2327,8 +2327,8 @@ static int show_timer(struct seq_file *m, void *v)
 	timer = list_entry((struct list_head *)v, struct k_itimer, list);
 	notify = timer->it_sigev_notify;
 
-	if (timer->it_pid && pid_has_task(timer->it_pid,
-			(notify & SIGEV_THREAD_ID) ? PIDTYPE_PID : PIDTYPE_TGID))
+	if (timer->it_pid && !hlist_empty(&timer->it_pid->tasks[
+			(notify & SIGEV_THREAD_ID) ? PIDTYPE_PID : PIDTYPE_TGID]))
 		nr = pid_nr_ns(timer->it_pid, tp->ns);
 	else
 		notify = SIGEV_NONE;
