@@ -960,8 +960,11 @@ fb_set_var(struct fb_info *info, struct fb_var_screeninfo *var)
 		    ret = fb_notifier_call_chain(FB_EVENT_MODE_DELETE, &event);
 		}
 
-		if (!ret)
-		    fb_delete_videomode(&mode1, &info->modelist);
+		if (!ret) {
+			if (info->mode && fb_mode_is_equal(info->mode, &mode1))
+				info->mode = NULL;
+			fb_delete_videomode(&mode1, &info->modelist);
+		}
 
 
 		ret = (ret) ? -EINVAL : 0;
@@ -1051,6 +1054,9 @@ fb_set_var(struct fb_info *info, struct fb_var_screeninfo *var)
 			    !list_empty(&info->modelist))
 				ret = fb_add_videomode(&mode, &info->modelist);
 
+			if (ret)
+				info->var = old_var;
+
 			if (!ret && (flags & FBINFO_MISC_USEREVENT)) {
 				struct fb_event event;
 				int evnt = (activate & FB_ACTIVATE_ALL) ?
@@ -1069,6 +1075,21 @@ fb_set_var(struct fb_info *info, struct fb_var_screeninfo *var)
 	return ret;
 }
 EXPORT_SYMBOL(fb_set_var);
+
+/* Called with the console lock and the fb_info lock held. */
+int fb_set_var_from_user(struct fb_info *info, struct fb_var_screeninfo *var)
+{
+	int ret = fbcon_modechange_possible(info, var);
+
+	if (!ret) {
+		info->flags |= FBINFO_MISC_USEREVENT;
+		ret = fb_set_var(info, var);
+		info->flags &= ~FBINFO_MISC_USEREVENT;
+	}
+
+	return ret;
+}
+EXPORT_SYMBOL(fb_set_var_from_user);
 
 int
 fb_blank(struct fb_info *info, int blank)
@@ -1139,12 +1160,7 @@ static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 			console_unlock();
 			return -ENODEV;
 		}
-		ret = fbcon_modechange_possible(info, &var);
-		if (!ret) {
-			info->flags |= FBINFO_MISC_USEREVENT;
-			ret = fb_set_var(info, &var);
-			info->flags &= ~FBINFO_MISC_USEREVENT;
-		}
+		ret = fb_set_var_from_user(info, &var);
 		unlock_fb_info(info);
 		console_unlock();
 		if (!ret && copy_to_user(argp, &var, sizeof(var)))
@@ -1680,10 +1696,21 @@ static int do_register_framebuffer(struct fb_info *fb_info)
 	if (num_registered_fb == FB_MAX)
 		return -ENXIO;
 
-	num_registered_fb++;
 	for (i = 0 ; i < FB_MAX; i++)
 		if (!registered_fb[i])
 			break;
+
+	if (i >= FB_MAX)
+		return -ENXIO;
+
+	if (!fb_info->modelist.prev || !fb_info->modelist.next)
+		INIT_LIST_HEAD(&fb_info->modelist);
+
+	fb_var_to_videomode(&mode, &fb_info->var);
+	ret = fb_add_videomode(&mode, &fb_info->modelist);
+	if (ret < 0)
+		return ret;
+
 	fb_info->node = i;
 	atomic_set(&fb_info->count, 1);
 	mutex_init(&fb_info->lock);
@@ -1716,16 +1743,12 @@ static int do_register_framebuffer(struct fb_info *fb_info)
 	if (!fb_info->pixmap.blit_y)
 		fb_info->pixmap.blit_y = ~(u32)0;
 
-	if (!fb_info->modelist.prev || !fb_info->modelist.next)
-		INIT_LIST_HEAD(&fb_info->modelist);
-
 	if (fb_info->skip_vt_switch)
 		pm_vt_switch_required(fb_info->dev, false);
 	else
 		pm_vt_switch_required(fb_info->dev, true);
 
-	fb_var_to_videomode(&mode, &fb_info->var);
-	fb_add_videomode(&mode, &fb_info->modelist);
+	num_registered_fb++;
 	registered_fb[i] = fb_info;
 
 	event.info = fb_info;
@@ -2009,6 +2032,18 @@ int fb_new_modelist(struct fb_info *info)
 	err = 1;
 
 	if (!list_empty(&info->modelist)) {
+		/*
+		 * The new modelist may not contain the current mode
+		 * (info->var), and fbcon only re-points consoles mapped to
+		 * this framebuffer. Add the current mode here so info->var
+		 * keeps a match even when fbcon is unbound.
+		 */
+		if (!fb_match_mode(&info->var, &info->modelist)) {
+			fb_var_to_videomode(&mode, &info->var);
+			if (fb_add_videomode(&mode, &info->modelist))
+				return 1;
+		}
+
 		event.info = info;
 		err = fb_notifier_call_chain(FB_EVENT_NEW_MODELIST, &event);
 	}

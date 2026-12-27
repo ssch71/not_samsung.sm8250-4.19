@@ -16,6 +16,7 @@
 #include <linux/wait_bit.h>
 #include <linux/cred.h>
 #include <linux/key-type.h>
+#include <linux/srcu.h>
 #include <linux/task_work.h>
 #include <linux/keyctl.h>
 #include <linux/refcount.h>
@@ -89,6 +90,7 @@ extern struct kmem_cache *key_jar;
 extern struct rb_root key_serial_tree;
 extern spinlock_t key_serial_lock;
 extern struct mutex key_construction_mutex;
+extern struct srcu_struct key_type_srcu;
 extern wait_queue_head_t request_key_conswq;
 
 
