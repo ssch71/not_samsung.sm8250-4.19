@@ -453,6 +453,8 @@ struct snd_pcm_runtime {
 #ifndef __GENKSYMS__
 	struct mutex buffer_mutex;	/* protect for buffer changes */
 	atomic_t buffer_accessing;	/* >0: in r/w operation, <0: blocked */
+	atomic_t drain_users;		/* drain ioctls sleeping on this runtime */
+	wait_queue_head_t drain_wait;	/* close waits for them here */
 #endif
 };
 

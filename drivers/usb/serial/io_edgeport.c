@@ -722,8 +722,9 @@ static void edge_interrupt_callback(struct urb *urb)
 				if (edge_port && edge_port->open) {
 					spin_lock_irqsave(&edge_port->ep_lock,
 							  flags);
-					edge_port->txCredits = min(edge_port->txCredits + txCredits,
-								   edge_port->maxTxCredits);
+					edge_port->txCredits = min_t(int,
+								     edge_port->txCredits + txCredits,
+								     edge_port->maxTxCredits);
 					spin_unlock_irqrestore(&edge_port->ep_lock,
 							       flags);
 					dev_dbg(dev, "%s - txcredits for port%d = %d\n",
@@ -952,11 +953,6 @@ static int edge_open(struct tty_struct *tty, struct usb_serial_port *port)
 				__func__, response);
 		}
 	}
-
-	/* initialize our wait queues */
-	init_waitqueue_head(&edge_port->wait_open);
-	init_waitqueue_head(&edge_port->wait_chase);
-	init_waitqueue_head(&edge_port->wait_command);
 
 	/* initialize our port settings */
 	edge_port->txCredits = 0;	/* Can't send any data yet */
@@ -3099,6 +3095,11 @@ static int edge_port_probe(struct usb_serial_port *port)
 		return -ENOMEM;
 
 	spin_lock_init(&edge_port->ep_lock);
+
+	init_waitqueue_head(&edge_port->wait_open);
+	init_waitqueue_head(&edge_port->wait_chase);
+	init_waitqueue_head(&edge_port->wait_command);
+
 	edge_port->port = port;
 
 	usb_set_serial_port_data(port, edge_port);

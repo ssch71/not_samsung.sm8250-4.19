@@ -1386,6 +1386,10 @@ new_segment:
 				tcp_mark_push(tp, skb);
 				goto new_segment;
 			}
+			if (err == -EFAULT) {
+				zc = false;
+				continue;
+			}
 			if (err < 0)
 				goto do_error;
 			copy = err;
