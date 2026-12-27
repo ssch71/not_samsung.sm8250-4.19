@@ -260,7 +260,7 @@ out:
 		take_dentry_name_snapshot(&filename, file->f_path.dentry);
 
 		integrity_audit_msg(AUDIT_INTEGRITY_DATA, inode,
-				    filename.name.name, "collect_data",
+				    filename.name, "collect_data",
 				    audit_cause, result, 0);
 
 		release_dentry_name_snapshot(&filename);
@@ -380,7 +380,7 @@ const char *ima_d_path(const struct path *path, char **pathbuf, char *namebuf)
 
 	if (!pathname) {
 		take_dentry_name_snapshot(&filename, path->dentry);
-		strscpy(namebuf, filename.name.name, NAME_MAX);
+		strscpy(namebuf, filename.name, NAME_MAX);
 		release_dentry_name_snapshot(&filename);
 
 		pathname = namebuf;
