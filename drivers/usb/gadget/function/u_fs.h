@@ -158,6 +158,12 @@ struct ffs_data {
 	struct mutex			mutex;
 
 	/*
+	 * Serializes the first open, the last close and the reset that comes
+	 * with them. Taken before ffs->mutex.
+	 */
+	struct mutex			open_mutex;
+
+	/*
 	 * Protect access to endpoint related structures (basically
 	 * usb_ep_queue(), usb_ep_dequeue(), etc. calls) except for
 	 * endpoint zero.
