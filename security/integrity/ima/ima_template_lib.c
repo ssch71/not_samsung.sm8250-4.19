@@ -367,7 +367,7 @@ static int ima_eventname_init_common(struct ima_event_data *event_data,
 		take_dentry_name_snapshot(&filename,
 					  event_data->file->f_path.dentry);
 		snapshot = true;
-		cur_filename = filename.name.name;
+		cur_filename = filename.name;
 		cur_filename_len = strlen(cur_filename);
 	} else
 		/*
