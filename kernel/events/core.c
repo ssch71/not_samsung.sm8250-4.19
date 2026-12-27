@@ -10440,6 +10440,8 @@ perf_event_alloc(struct perf_event_attr *attr, int cpu,
 	return event;
 
 err_addr_filters:
+	kfree(event->addr_filter_ranges);
+
 err_per_task:
 	exclusive_event_destroy(event);
 
