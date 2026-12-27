@@ -835,7 +835,7 @@ bool __init apic_needs_pit(void)
 	 * The APIC timer frequency is known already, no PIT calibration
 	 * required. If unknown, let the PIT be initialized.
 	 */
-	return lapic_timer_period == 0;
+	return lapic_timer_frequency == 0;
 }
 
 static int __init calibrate_APIC_clock(void)
