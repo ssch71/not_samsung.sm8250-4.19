@@ -10927,6 +10927,8 @@ err_callchain_buffer:
 			put_callchain_buffers();
 	}
 err_addr_filters:
+	kfree(event->addr_filter_ranges);
+
 err_per_task:
 	exclusive_event_destroy(event);
 

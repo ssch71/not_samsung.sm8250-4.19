@@ -650,9 +650,6 @@ done_mutex:
 	return ret;
 }
 
-/* Two opens must not both leave FFS_DEACTIVATED. */
-static DEFINE_MUTEX(ffs_open_mutex);
-
 static int ffs_ep0_open(struct inode *inode, struct file *file)
 {
 	struct ffs_data *ffs = inode->i_sb->s_fs_info;
@@ -663,14 +660,14 @@ static int ffs_ep0_open(struct inode *inode, struct file *file)
 		ffs->setup_state, ffs->flags, atomic_read(&ffs->opened));
 
 	/* not ffs->mutex, a read of ep0 holds it while it waits for an event */
-	mutex_lock(&ffs_open_mutex);
-	ffs_data_opened(ffs);
+	mutex_lock(&ffs->open_mutex);
 	if (unlikely(ffs->state == FFS_CLOSING)) {
-		ffs_data_closed(ffs);
-		mutex_unlock(&ffs_open_mutex);
+		/* a reset is on its way, it must not be started once more */
+		mutex_unlock(&ffs->open_mutex);
 		return -EBUSY;
 	}
-	mutex_unlock(&ffs_open_mutex);
+	ffs_data_opened(ffs);
+	mutex_unlock(&ffs->open_mutex);
 
 	file->private_data = ffs;
 
@@ -1872,6 +1869,8 @@ static void ffs_data_closed(struct ffs_data *ffs)
 	ffs_log("state %d setup_state %d flag %lu opened %d", ffs->state,
 		ffs->setup_state, ffs->flags, atomic_read(&ffs->opened));
 
+	/* nobody can open it again before the reset is done */
+	mutex_lock(&ffs->open_mutex);
 	if (atomic_dec_and_test(&ffs->opened)) {
 		if (ffs->no_disconnect) {
 			ffs->state = FFS_DEACTIVATED;
@@ -1898,6 +1897,7 @@ static void ffs_data_closed(struct ffs_data *ffs)
 		ffs->state = FFS_CLOSING;
 		ffs_data_reset(ffs);
 	}
+	mutex_unlock(&ffs->open_mutex);
 
 	ffs_data_put(ffs);
 }
@@ -1929,6 +1929,7 @@ static struct ffs_data *ffs_data_new(const char *dev_name)
 	atomic_set(&ffs->opened, 0);
 	ffs->state = FFS_READ_DESCRIPTORS;
 	mutex_init(&ffs->mutex);
+	mutex_init(&ffs->open_mutex);
 	spin_lock_init(&ffs->eps_lock);
 	init_waitqueue_head(&ffs->ev.waitq);
 	init_waitqueue_head(&ffs->wait);
@@ -3551,7 +3552,11 @@ static void ffs_reset_work(struct work_struct *work)
 
 	ffs_log("enter");
 
-	ffs_data_reset(ffs);
+	mutex_lock(&ffs->open_mutex);
+	/* unless an open has done it meanwhile */
+	if (ffs->state == FFS_CLOSING)
+		ffs_data_reset(ffs);
+	mutex_unlock(&ffs->open_mutex);
 }
 
 static int ffs_func_set_alt(struct usb_function *f,

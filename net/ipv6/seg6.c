@@ -39,9 +39,6 @@ bool seg6_validate_srh(struct ipv6_sr_hdr *srh, int len, bool reduced)
 	if (len < sizeof(*srh))
 		return false;
 
-	if (len < sizeof(*srh))
-		return false;
-
 	if (srh->type != IPV6_SRCRT_TYPE_4)
 		return false;
 
