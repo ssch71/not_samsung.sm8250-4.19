@@ -1176,8 +1176,9 @@ static u32 s32ton(__s32 value, unsigned n)
 	if (!value || !n)
 		return 0;
 
-	if (n > 32)
-		n = 32;
+	/* a shift by 32 is undefined, on arm64 the mask became 0 */
+	if (n >= 32)
+		return value;
 
 	a = value >> (n - 1);
 	if (a && a != -1)
