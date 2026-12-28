@@ -88,13 +88,10 @@ struct uid_entry {
 #ifdef CONFIG_SDCARD_FS
 	u64 last_fg_write_bytes;
 	u64 last_bg_write_bytes;
-	u64 daily_writes;
 
 	u64 last_fg_fsync;
 	u64 last_bg_fsync;
-	u64 daily_fsync;
 
-	struct list_head top_n_list;
 	int is_whitelist;
 #endif
 };
@@ -280,8 +277,7 @@ static int uid_cputime_show(struct seq_file *m, void *v)
 		uid = from_kuid_munged(user_ns, task_uid(task));
 		lock_uid(uid);
 
-		if (!uid_entry || uid_entry->uid != uid)
-			uid_entry = find_or_register_uid(uid);
+		uid_entry = find_or_register_uid(uid);
 		if (!uid_entry) {
 #ifdef CONFIG_SDCARD_FS
 			read_unlock(&tasklist_lock);
@@ -436,8 +432,7 @@ static void update_io_stats_all(void)
 	do_each_thread(temp, task) {
 		uid = from_kuid_munged(user_ns, task_uid(task));
 		lock_uid(uid);
-		if (!uid_entry || uid_entry->uid != uid)
-			uid_entry = find_or_register_uid(uid);
+		uid_entry = find_or_register_uid(uid);
 		if (!uid_entry) {
 			unlock_uid(uid);
 			continue;
@@ -548,12 +543,15 @@ BG_IOSTAT_GENERAL_RW_ATTR(auto_reset_daily_stat, 1);
 static ssize_t bg_iostat_show(struct kobject *kobj, struct kobj_attribute *attr, 
 		char *buf)
 {
-	LIST_HEAD(top_n_head); //HEAD : Small ----> Large : TAIL
+	/* sorted by daily_writes, the biggest one first */
+	struct {
+		uid_t uid;
+		u64 daily_writes;
+		u64 daily_fsync;
+	} top_n[NR_TOP_BG_ENTRIES];
 	struct uid_entry *uid_entry;
-	unsigned long bkt;
+	unsigned int bkt;
 	int nr_entries = 0;
-	u64 smallest_bg_io = 0;
-	struct uid_entry *cur_entry;
 	char package_name_buf[TOP_BG_ENTRY_NAMELEN];
 	int idx;
 	int len = 0;
@@ -566,10 +564,9 @@ static ssize_t bg_iostat_show(struct kobject *kobj, struct kobj_attribute *attr,
 
 	update_io_stats_all();
 
-	for (bkt = 0, uid_entry = NULL; uid_entry == NULL &&
-		bkt < HASH_SIZE(hash_table); bkt++) {
+	for (bkt = 0; bkt < HASH_SIZE(hash_table); bkt++) {
 		lock_uid_by_bkt(bkt);
-		hash_for_each(hash_table, bkt, uid_entry, hash) {
+		hlist_for_each_entry(uid_entry, &hash_table[bkt], hash) {
 			nr_apps++;
 
 			daily_fg_writes = UID_ENTRY_DAILY_FG_WRITE(uid_entry);
@@ -593,34 +590,26 @@ static ssize_t bg_iostat_show(struct kobject *kobj, struct kobj_attribute *attr,
 			if (BtoM(daily_writes) > ATTR_VALUE(write_threshold))
 				nr_apps_thr++;
 
-			if (daily_writes > smallest_bg_io) {
-				list_for_each_entry(cur_entry, &top_n_head, top_n_list) {
-					if (cur_entry->daily_writes > daily_writes)
-						break;
-				}
-
-				__list_add(&uid_entry->top_n_list,
-						cur_entry->top_n_list.prev,
-						&cur_entry->top_n_list);
-
-				uid_entry->daily_writes = daily_writes;
-				uid_entry->daily_fsync = daily_fsync;
-
-				if (nr_entries >= NR_TOP_BG_ENTRIES) {
-					cur_entry = list_first_entry(&top_n_head, struct uid_entry, top_n_list);
-					list_del(&cur_entry->top_n_list);
-
-					cur_entry = list_first_entry(&top_n_head, struct uid_entry, top_n_list);
-					smallest_bg_io = cur_entry->daily_writes;
-				} else {
-					nr_entries++;
-				}
+			/*
+			 * Copy the values: the entry can be freed by
+			 * uid_remove_write() as soon as its bucket is unlocked.
+			 */
+			if (nr_entries == NR_TOP_BG_ENTRIES) {
+				if (daily_writes <= top_n[nr_entries - 1].daily_writes)
+					continue;
+				nr_entries--;
 			}
+			for (idx = nr_entries++; idx > 0 &&
+			     top_n[idx - 1].daily_writes < daily_writes; idx--)
+				top_n[idx] = top_n[idx - 1];
+			top_n[idx].uid = uid_entry->uid;
+			top_n[idx].daily_writes = daily_writes;
+			top_n[idx].daily_fsync = daily_fsync;
 		}
 		unlock_uid_by_bkt(bkt);
-}
+	}
 
-	len += snprintf(buf, PAGE_SIZE,
+	len += scnprintf(buf, PAGE_SIZE,
 		"\"bg_stat_ver\":\"%d\",\"total_io_MB\":\"%llu\",\"bg_io_MB\":\"%llu\","
 		"\"nr_apps_tot\":\"%u\",\"nr_apps_bg\":\"%u\",\"nr_apps_thr\":\"%u\","
 		"\"bg_threshold\":\"%d\"",
@@ -629,28 +618,26 @@ static ssize_t bg_iostat_show(struct kobject *kobj, struct kobj_attribute *attr,
 		ATTR_VALUE(write_threshold)
 		);
 
-	idx = 1;
-	list_for_each_entry_reverse(cur_entry, &top_n_head, top_n_list) {
+	for (idx = 1; idx <= nr_entries; idx++) {
 		memset(package_name_buf, 0x0, TOP_BG_ENTRY_NAMELEN);
-		if (unlikely((cur_entry->uid%10000) == 1000))
+		if (unlikely((top_n[idx - 1].uid%10000) == 1000))
 			snprintf(package_name_buf, TOP_BG_ENTRY_NAMELEN, "<uid - 1000>");
 		else
-			uid_to_packagename(cur_entry->uid, package_name_buf, TOP_BG_ENTRY_NAMELEN);
-		len += snprintf(buf+len, PAGE_SIZE,
+			uid_to_packagename(top_n[idx - 1].uid, package_name_buf, TOP_BG_ENTRY_NAMELEN);
+		len += scnprintf(buf + len, PAGE_SIZE - len,
 			",\"title_%d\":\"%s\",\"fg_val_%d\":\"%llu\",\"bg_val_%d\":\"%llu\"",
 			idx, package_name_buf,
-			idx, BtoM(cur_entry->daily_writes),
-			idx, cur_entry->daily_fsync);
-		idx++;
+			idx, BtoM(top_n[idx - 1].daily_writes),
+			idx, top_n[idx - 1].daily_fsync);
 	}
 
 	for (; idx <= NR_TOP_BG_ENTRIES; idx++) {
-		len += snprintf(buf+len, PAGE_SIZE,
+		len += scnprintf(buf + len, PAGE_SIZE - len,
 			",\"title_%d\":\"<nodata>\",\"fg_val_%d\":\"0\",\"bg_val_%d\":\"0\"",
 			idx, idx, idx);
 	}
 
-	len += snprintf(buf+len, PAGE_SIZE, "\n");
+	len += scnprintf(buf + len, PAGE_SIZE - len, "\n");
 
 	return len;
 }
