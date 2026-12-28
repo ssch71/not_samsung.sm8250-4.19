@@ -436,6 +436,7 @@ struct br_input_skb_cb {
 
 	bool proxyarp_replied;
 	bool src_port_isolated;
+	bool promisc;
 
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	bool vlan_filtered;

@@ -614,6 +614,7 @@ static int __init tunnel_key_init_module(void)
 static void __exit tunnel_key_cleanup_module(void)
 {
 	tcf_unregister_action(&act_tunnel_key_ops, &tunnel_key_net_ops);
+	rcu_barrier();
 }
 
 module_init(tunnel_key_init_module);

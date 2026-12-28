@@ -1160,6 +1160,7 @@ void nfc_unregister_rfkill(struct nfc_dev *dev)
 {
 	struct rfkill *rfk = NULL;
 	int rc;
+	struct rfkill *rfk = NULL;
 
 	pr_debug("dev_name=%s\n", dev_name(&dev->dev));
 

@@ -1610,6 +1610,7 @@ static int atc_alloc_chan_resources(struct dma_chan *chan)
 static void atc_free_chan_resources(struct dma_chan *chan)
 {
 	struct at_dma_chan	*atchan = to_at_dma_chan(chan);
+	struct at_dma_slave	*atslave;
 	struct at_dma		*atdma = to_at_dma(chan->device);
 	struct at_dma_slave	*atslave;
 	struct at_desc		*desc, *_desc;

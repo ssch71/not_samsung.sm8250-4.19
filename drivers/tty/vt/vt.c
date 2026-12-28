@@ -1834,11 +1834,16 @@ static void csi_m(struct vc_data *vc)
 
 static void respond_string(const char *p, struct tty_port *port)
 {
+	unsigned long flags;
+
+	/* The keyboard handler feeds the same flip buffer. */
+	spin_lock_irqsave(&port->lock, flags);
 	while (*p) {
 		tty_insert_flip_char(port, *p, 0);
 		p++;
 	}
 	tty_flip_buffer_push(port);
+	spin_unlock_irqrestore(&port->lock, flags);
 }
 
 static void cursor_report(struct vc_data *vc, struct tty_struct *tty)
@@ -2495,7 +2500,8 @@ static void do_con_trol(struct tty_struct *tty, struct vc_data *vc, int c)
 			csi_J(vc, 2);
 			vc->vc_video_erase_char =
 				(vc->vc_video_erase_char & 0xff00) | ' ';
-			do_update_region(vc, vc->vc_origin, vc->vc_screenbuf_size / 2);
+			if (con_should_update(vc))
+				do_update_region(vc, vc->vc_origin, vc->vc_screenbuf_size / 2);
 		}
 		return;
 	case ESsetG0:

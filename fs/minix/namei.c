@@ -171,6 +171,11 @@ static int minix_rmdir(struct inode * dir, struct dentry *dentry)
 	struct inode * inode = d_inode(dentry);
 	int err = -ENOTEMPTY;
 
+	if (inode->i_nlink < 2) {
+		pr_err("minix: inode %lu has corrupted nlink\n", inode->i_ino);
+		return -EIO;
+	}
+
 	if (minix_empty_dir(inode)) {
 		err = minix_unlink(dir, dentry);
 		if (!err) {
