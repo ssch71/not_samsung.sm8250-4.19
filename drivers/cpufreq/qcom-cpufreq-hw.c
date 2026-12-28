@@ -77,6 +77,22 @@ struct cpufreq_qcom {
 	bool is_irq_requested;
 	bool cancel_throttle;
 	unsigned long last_non_boost_freq;
+
+	/*
+	 * SM8250-AC lists the highest frequency of the prime core twice: one
+	 * row for a hot and one for a cold die. The frequency table only has
+	 * the hot one, final_index is the row that is really used.
+	 */
+	bool temp_rows;
+	u32 hot_index;
+	u32 cold_index;
+	u32 final_index;
+	raw_spinlock_t temp_lock;
+};
+
+struct cpufreq_hw_cdev {
+	struct cpufreq_qcom *c;
+	unsigned long state;
 };
 
 struct cpufreq_counter {
@@ -283,6 +299,7 @@ qcom_cpufreq_hw_target_index(struct cpufreq_policy *policy,
 	struct cpufreq_qcom *c = qcom_freq_domain_map[policy->cpu];
 	unsigned long freq = policy->freq_table[index].frequency;
 	unsigned long flags;
+	u32 hw_index = index;
 	int i;
 
 	if (perf_lock_support) {
@@ -298,7 +315,14 @@ qcom_cpufreq_hw_target_index(struct cpufreq_policy *policy,
 	 * recorded by FIE is as close to the actual MMIO write as possible.
 	 */
 	local_irq_save(flags);
-	writel_relaxed(index, policy->driver_data + offsets[REG_PERF_STATE]);
+	if (c->temp_rows) {
+		raw_spin_lock(&c->temp_lock);
+		if (index == c->hot_index)
+			hw_index = c->final_index;
+	}
+	writel_relaxed(hw_index, policy->driver_data + offsets[REG_PERF_STATE]);
+	if (c->temp_rows)
+		raw_spin_unlock(&c->temp_lock);
 	fie_rate_set(policy->cpu, freq);
 	local_irq_restore(flags);
 
@@ -311,14 +335,18 @@ qcom_cpufreq_hw_target_index(struct cpufreq_policy *policy,
 static unsigned int qcom_cpufreq_hw_get(unsigned int cpu)
 {
 	struct cpufreq_policy *policy;
+	struct cpufreq_qcom *c;
 	unsigned int index;
 
 	policy = cpufreq_cpu_get_raw(cpu);
 	if (!policy)
 		return 0;
 
+	c = qcom_freq_domain_map[policy->cpu];
 	index = readl_relaxed(policy->driver_data + offsets[REG_PERF_STATE]);
 	index = min(index, lut_max_entries - 1);
+	if (c->temp_rows && index == c->cold_index)
+		index = c->hot_index;
 
 	return policy->freq_table[index].frequency;
 }
@@ -497,7 +525,8 @@ static int cpuhp_qcom_online(unsigned int cpu)
 	struct cpufreq_qcom *c = b->c;
 
 	/* Set the max frequency by default before the governor takes over */
-	writel_relaxed(b->max_index, c->base + offsets[REG_PERF_STATE]);
+	writel_relaxed(c->temp_rows ? READ_ONCE(c->final_index) : b->max_index,
+		       c->base + offsets[REG_PERF_STATE]);
 	return 0;
 }
 
@@ -604,6 +633,25 @@ static int qcom_cpufreq_hw_read_lut(struct platform_device *pdev,
 			 */
 			if (i > 0 && prev_freq == freq && prev_cc == core_count)
 				break;
+
+			/*
+			 * The same frequency with another core count ends the
+			 * table as well: the cpufreq core refuses a table with
+			 * duplicates and the CPU is left without a policy. One
+			 * core less means that the rows are for a hot and for
+			 * a cold die.
+			 */
+			if (i > 0 && prev_freq == freq) {
+				if (prev_cc == max_cc - 1) {
+					c->hot_index = i - 1;
+					c->cold_index = i;
+					c->final_index = i;
+					c->temp_rows = true;
+					c->table[i - 1].flags = 0;
+				}
+				c->table[i].flags = 0;
+				break;
+			}
 		}
 
 		prev_cc = core_count;
@@ -618,6 +666,9 @@ static int qcom_cpufreq_hw_read_lut(struct platform_device *pdev,
 	/* Record the highest non-boost frequency for thermal pressure gating. */
 	for (j = 0; j < lut_max_entries && c->table[j].frequency != CPUFREQ_TABLE_END; j++) {
 		if (c->table[j].flags == CPUFREQ_BOOST_FREQ)
+			break;
+		/* Being held below the doubled row is not throttling either */
+		if (c->temp_rows && j == c->hot_index)
 			break;
 		c->last_non_boost_freq = c->table[j].frequency;
 	}
@@ -679,6 +730,8 @@ static int qcom_cpu_resources_init(struct platform_device *pdev,
 	c = devm_kzalloc(dev, sizeof(*c), GFP_KERNEL);
 	if (!c)
 		return -ENOMEM;
+
+	raw_spin_lock_init(&c->temp_lock);
 
 	offsets = of_device_get_match_data(&pdev->dev);
 	if (!offsets)
@@ -826,6 +879,95 @@ static int qcom_resources_init(struct platform_device *pdev)
 	return 0;
 }
 
+static int cpufreq_hw_get_max_state(struct thermal_cooling_device *cdev,
+				    unsigned long *state)
+{
+	*state = 1;
+	return 0;
+}
+
+static int cpufreq_hw_get_cur_state(struct thermal_cooling_device *cdev,
+				    unsigned long *state)
+{
+	struct cpufreq_hw_cdev *hw_cdev = cdev->devdata;
+
+	*state = hw_cdev->state;
+	return 0;
+}
+
+static int cpufreq_hw_set_cur_state(struct thermal_cooling_device *cdev,
+				    unsigned long state)
+{
+	struct cpufreq_hw_cdev *hw_cdev = cdev->devdata;
+	struct cpufreq_qcom *c = hw_cdev->c;
+	unsigned long flags;
+	u32 index;
+
+	if (state > 1)
+		return -EINVAL;
+
+	raw_spin_lock_irqsave(&c->temp_lock, flags);
+	hw_cdev->state = state;
+	c->final_index = state ? c->hot_index : c->cold_index;
+
+	/* Change over if the CPU runs at this frequency right now */
+	index = readl_relaxed(c->base + offsets[REG_PERF_STATE]);
+	if (index == c->hot_index || index == c->cold_index)
+		writel_relaxed(c->final_index, c->base + offsets[REG_PERF_STATE]);
+	raw_spin_unlock_irqrestore(&c->temp_lock, flags);
+
+	return 0;
+}
+
+static struct thermal_cooling_device_ops cpufreq_hw_cooling_ops = {
+	.get_max_state = cpufreq_hw_get_max_state,
+	.get_cur_state = cpufreq_hw_get_cur_state,
+	.set_cur_state = cpufreq_hw_set_cur_state,
+};
+
+static void cpufreq_hw_register_cooling_device(struct platform_device *pdev)
+{
+	struct device_node *np, *cpu_np;
+	struct thermal_cooling_device *cdev;
+	struct cpufreq_hw_cdev *hw_cdev;
+	struct cpufreq_qcom *c;
+	char name[THERMAL_NAME_LENGTH];
+	int cpu;
+
+	for_each_available_child_of_node(pdev->dev.of_node, np) {
+		cpu_np = of_parse_phandle(np, "qcom,cooling-cpu", 0);
+		if (!cpu_np)
+			continue;
+
+		cpu = of_cpu_node_to_id(cpu_np);
+		of_node_put(cpu_np);
+		if (cpu < 0)
+			continue;
+
+		c = qcom_freq_domain_map[cpu];
+		if (!c || !c->temp_rows)
+			continue;
+
+		hw_cdev = devm_kzalloc(&pdev->dev, sizeof(*hw_cdev), GFP_KERNEL);
+		if (!hw_cdev) {
+			of_node_put(np);
+			return;
+		}
+		hw_cdev->c = c;
+
+		snprintf(name, sizeof(name), "cpufreq-hw-%d", cpu);
+		cdev = thermal_of_cooling_device_register(np, name, hw_cdev,
+						&cpufreq_hw_cooling_ops);
+		if (IS_ERR(cdev)) {
+			dev_err(&pdev->dev, "Failed to register %s: %ld\n",
+				name, PTR_ERR(cdev));
+			/* Nobody tells when it gets hot, so expect that */
+			cpufreq_hw_set_cur_state(&(struct thermal_cooling_device)
+						 { .devdata = hw_cdev }, 1);
+		}
+	}
+}
+
 static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 {
 	int rc, cpu;
@@ -850,6 +992,8 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 				       cpuhp_qcom_online, NULL);
 	if (rc)
 		dev_err(&pdev->dev, "CPUHP callback setup failed, rc=%d\n", rc);
+
+	cpufreq_hw_register_cooling_device(pdev);
 
 	of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
 	dev_dbg(&pdev->dev, "QCOM CPUFreq HW driver initialized\n");
