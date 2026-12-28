@@ -4845,7 +4845,8 @@ retry:
 	if (current->flags & PF_MEMALLOC)
 		goto nopage;
 
-	if (task_is_critical() && !(alloc_flags & ALLOC_HIGH)) {
+	if (task_is_critical() && !reserve_flags &&
+	    !(alloc_flags & ALLOC_HIGH)) {
 		alloc_flags |= ALLOC_HIGH;
 		goto retry;
 	}
