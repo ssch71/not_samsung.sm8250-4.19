@@ -28,9 +28,8 @@ inline unsigned long int_sqrt(unsigned long x)
 
 	place = 1UL << (BITS_PER_LONG - 2);
 
-	do{
+	while (place > x)
 		place >>= 2;
-	}while(place > x);
 
 	do {
 		tmp = root + place;
