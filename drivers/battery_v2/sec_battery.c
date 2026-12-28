@@ -2060,6 +2060,15 @@ int sec_bat_set_charge(struct sec_battery_info *battery,
 		dev_info(battery->dev, "@Tx_Mode %s: buck disable by Tx mode\n", __func__);
 		chg_mode = SEC_BAT_CHG_MODE_BUCK_OFF;
 	}
+
+	/*
+	 * Bypass the battery: the buck keeps supplying the system while the
+	 * charger is off. Like for the Tx mode above, only the hardware gets
+	 * to know, so that everything else goes on as if it was charging.
+	 */
+	if (battery->pass_through_active && chg_mode == SEC_BAT_CHG_MODE_CHARGING)
+		chg_mode = SEC_BAT_CHG_MODE_CHARGING_OFF;
+
 	val.intval = chg_mode;
 	psy_do_property(battery->pdata->charger_name, set,
 		POWER_SUPPLY_PROP_CHARGING_ENABLED, val);
@@ -5531,6 +5540,32 @@ static void sec_bat_misc_event_work(struct work_struct *work)
 	queue_delayed_work(battery->monitor_wqueue, &battery->monitor_work, 0);
 }
 
+#define PASS_THROUGH_START_SOC	20
+#define PASS_THROUGH_STOP_SOC	18
+
+static void sec_bat_check_pass_through(struct sec_battery_info *battery)
+{
+	int soc = battery->pass_through_active ?
+		PASS_THROUGH_STOP_SOC : PASS_THROUGH_START_SOC;
+	bool active = battery->pass_through && !lpcharge &&
+		is_wired_type(battery->cable_type) &&
+		battery->status == POWER_SUPPLY_STATUS_CHARGING &&
+		!battery->wc_tx_enable && !battery->store_mode &&
+		battery->charging_enabled && battery->capacity >= soc;
+
+	if (active == battery->pass_through_active)
+		return;
+
+	pr_info("%s: %s, level(%d%%), cable(%d)\n", __func__,
+		active ? "start" : "stop", battery->capacity, battery->cable_type);
+	battery->pass_through_active = active;
+
+	/* leave it alone if something else has stopped the charging */
+	if (!is_nocharge_type(battery->cable_type) &&
+	    battery->charger_mode == SEC_BAT_CHG_MODE_CHARGING)
+		sec_bat_set_charge(battery, SEC_BAT_CHG_MODE_CHARGING);
+}
+
 static void sec_bat_calculate_safety_time(struct sec_battery_info *battery)
 {
 	unsigned long long expired_time = battery->expired_time;
@@ -5562,6 +5597,12 @@ static void sec_bat_calculate_safety_time(struct sec_battery_info *battery)
 #else
 	input_power = battery->current_max * battery->input_voltage * 100;
 #endif
+
+	/* nothing goes into the battery */
+	if (battery->pass_through_active) {
+		battery->prev_safety_time = 0;
+		return;
+	}
 
 	if (battery->current_avg < 0) {
 		discharging_cnt++;
@@ -5825,7 +5866,9 @@ static void sec_bat_monitor_work(
 	sec_bat_swelling_check(battery);
 
 	/* 6. full charging check */
-	if ((battery->swelling_mode == SWELLING_MODE_CHARGING || battery->swelling_mode == SWELLING_MODE_FULL) &&
+	if (battery->pass_through_active)
+		; /* no charging current does not mean that it is full */
+	else if ((battery->swelling_mode == SWELLING_MODE_CHARGING || battery->swelling_mode == SWELLING_MODE_FULL) &&
 		(!battery->charging_block))
 		sec_bat_swelling_fullcharged_check(battery);
 	else
@@ -5864,6 +5907,8 @@ continue_monitor:
 	sec_bat_set_charging_current(battery);
 
 skip_current_monitor:
+	sec_bat_check_pass_through(battery);
+
 	psy_do_property(battery->pdata->charger_name, get,
 		POWER_SUPPLY_EXT_PROP_MONITOR_WORK, val);
 
@@ -6757,6 +6802,8 @@ static void sec_bat_cable_work(struct work_struct *work)
 #if defined(CONFIG_ENABLE_100MA_CHARGING_BEFORE_USB_CONFIGURED)
 		cancel_delayed_work(&battery->slowcharging_work);
 #endif
+		/* the request stays, it belongs to userspace */
+		battery->pass_through_active = false;
 		battery->wc_cv_mode = false;
 		battery->is_sysovlo = false;
 		battery->is_vbatovlo = false;
@@ -7620,6 +7667,9 @@ static int sec_bat_get_property(struct power_supply *psy,
 			val->intval = battery->pdic_info.sink_status.has_apdo;
 			break;
 #endif
+		case POWER_SUPPLY_EXT_PROP_PASS_THROUGH:
+			val->intval = battery->pass_through_active;
+			break;
 		case POWER_SUPPLY_EXT_PROP_PAD_VOLT_CTRL:
                   if (battery->wpc_vout_ctrl_lcd_on)
                     val->intval = battery->lcd_status;

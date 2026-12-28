@@ -273,6 +273,7 @@ enum {
 	BOOT_COMPLETED,
 	PD_DISABLE,
 	LRP,
+	PASS_THROUGH,
 };
 
 #endif /* __SEC_BATTERY_SYSFS_H */

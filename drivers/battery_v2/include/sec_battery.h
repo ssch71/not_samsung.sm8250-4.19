@@ -618,6 +618,8 @@ struct sec_battery_info {
 	int test_mode;
 	bool factory_mode;
 	bool store_mode;
+	bool pass_through;		/* requested by userspace */
+	bool pass_through_active;	/* the battery is bypassed now */
 
 	/* charging disabler */
 	bool charging_enabled;

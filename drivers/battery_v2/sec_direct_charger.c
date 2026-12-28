@@ -150,6 +150,11 @@ static int sec_direct_chg_check_charging_source(struct sec_direct_charger_info *
 #endif
 
 	psy_do_property("battery", get,
+				POWER_SUPPLY_EXT_PROP_PASS_THROUGH, value);
+	if (value.intval)
+		return SEC_DIRECT_CHG_CHARGING_SOURCE_SWITCHING;
+
+	psy_do_property("battery", get,
 				POWER_SUPPLY_PROP_TEMP, value);
 	charger->bat_temp = value.intval;
 

@@ -251,6 +251,7 @@ static struct device_attribute sec_battery_attrs[] = {
 	SEC_BATTERY_ATTR(boot_completed),
 	SEC_BATTERY_ATTR(pd_disable),
 	SEC_BATTERY_ATTR(lrp),
+	SEC_BATTERY_ATTR(pass_through),
 };
 
 void update_external_temp_table(struct sec_battery_info *battery, int temp[])
@@ -1845,6 +1846,10 @@ ssize_t sec_bat_show_attrs(struct device *dev,
 		}
 		break;
 	case DIRECT_CHARGING_CHG_STATUS:
+		if (battery->pass_through_active) {
+			i += scnprintf(buf + i, PAGE_SIZE - i, "BYPASS_MODE\n");
+			break;
+		}
 		psy_do_property(battery->pdata->charger_name, get,
 			POWER_SUPPLY_EXT_PROP_DIRECT_CHARGER_CHG_STATUS, value);
 		i += scnprintf(buf + i, PAGE_SIZE - i, "%s\n",
@@ -1893,6 +1898,10 @@ ssize_t sec_bat_show_attrs(struct device *dev,
 		break;
 	case LRP:
 		i += scnprintf(buf + i, PAGE_SIZE - i, "%d\n", battery->lrp);
+		break;
+	case PASS_THROUGH:
+		i += scnprintf(buf + i, PAGE_SIZE - i, "%d\n",
+			battery->pass_through);
 		break;
 	default:
 		i = -EINVAL;
@@ -3812,6 +3821,17 @@ ssize_t sec_bat_store_attrs(
 			dev_info(battery->dev, "%s: LRP(%d)\n", __func__, x);
 			if ((x >= -200 && x <= 900) && (battery->lrp_test == 0))
 				battery->lrp = x;
+			ret = count;
+		}
+		break;
+	case PASS_THROUGH:
+		if (sscanf(buf, "%10d\n", &x) == 1) {
+			dev_info(battery->dev, "%s: PASS_THROUGH(%d)\n", __func__, x);
+			battery->pass_through = !!x;
+			/* the monitor work applies it */
+			__pm_stay_awake(battery->monitor_wake_lock);
+			mod_delayed_work(battery->monitor_wqueue,
+				&battery->monitor_work, 0);
 			ret = count;
 		}
 		break;
