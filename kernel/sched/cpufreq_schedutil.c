@@ -354,6 +354,14 @@ static inline unsigned long sugov_apply_dvfs_headroom(unsigned long util, int cp
 		return 0;
 
 	/*
+	 * sugov_apply_response_time() can scale the utilization beyond the
+	 * maximum capacity, which is the end of the table below. There is no
+	 * room left to add then.
+	 */
+	if (util >= SCHED_CAPACITY_SCALE)
+		return util;
+
+	/*
 	 * What is the possible worst case scenario for updating util_avg, ctx
 	 * switch or TICK?
 	 */
