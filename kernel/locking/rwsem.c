@@ -1098,17 +1098,19 @@ rwsem_down_read_slowpath(struct rw_semaphore *sem, long count, int state)
 	 * owned by readers.
 	 */
 	owner = atomic_long_read(&sem->owner);
-	if ((owner & RWSEM_READER_OWNED) && (rcnt > 1) &&
-	   !(count & RWSEM_WRITER_LOCKED))
-		goto queue;
 
 	/*
 	 * Save the current read-owner of rwsem, if available, and the
-	 * reader nonspinnable bit.
+	 * reader nonspinnable bit. rwsem_mark_wake() reads it for every
+	 * queued reader.
 	 */
 	waiter.last_rowner = owner;
 	if (!(waiter.last_rowner & RWSEM_READER_OWNED))
 		waiter.last_rowner &= RWSEM_RD_NONSPINNABLE;
+
+	if ((owner & RWSEM_READER_OWNED) && (rcnt > 1) &&
+	   !(count & RWSEM_WRITER_LOCKED))
+		goto queue;
 
 	if (!rwsem_can_spin_on_owner(sem, RWSEM_RD_NONSPINNABLE))
 		goto queue;
@@ -1381,8 +1383,13 @@ out_nolock:
 	raw_spin_lock_irq(&sem->wait_lock);
 	list_del(&waiter.list);
 
+	/*
+	 * A waiter with a higher priority may have been queued in front of us
+	 * after we have set the handoff bit, and cleared it when it got the
+	 * lock. So the bit can be gone by now, don't subtract it blindly.
+	 */
 	if (unlikely(wstate == WRITER_HANDOFF))
-		atomic_long_add(-RWSEM_FLAG_HANDOFF,  &sem->count);
+		atomic_long_andnot(RWSEM_FLAG_HANDOFF, &sem->count);
 
 	if (list_empty(&sem->wait_list))
 		atomic_long_andnot(RWSEM_FLAG_WAITERS, &sem->count);
