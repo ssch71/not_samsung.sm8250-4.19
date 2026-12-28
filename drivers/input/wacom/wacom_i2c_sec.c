@@ -18,6 +18,7 @@
  */
 
 #include "wacom_dev.h"
+#include <linux/rom_notifier.h>
 
 int calibration_trx_data(struct wacom_i2c *wac_i2c);
 void calculate_ratio(struct wacom_i2c *wac_i2c);
@@ -1289,6 +1290,17 @@ static ssize_t epen_ble_charging_mode_store(struct device *dev,
 #endif
 
 	mutex_lock(&wac_i2c->ble_charge_mode_lock);
+	if (!is_aosp) {
+		/*
+		 * One UI drives the pen itself and writes the single commands
+		 * of enum epen_ble_charge_mode; a reset for each of them keeps the pen
+		 * from ever connecting.
+		 */
+		wacom_ble_charge_mode(wac_i2c, retval);
+		mutex_unlock(&wac_i2c->ble_charge_mode_lock);
+		return count;
+	}
+
 	wac_i2c->charging = !!retval;
 	if (wac_i2c->charging) {
 		wacom_ble_charge_mode(wac_i2c, EPEN_BLE_C_RESET);
