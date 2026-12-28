@@ -1590,7 +1590,7 @@ static int security_context_to_sid_core(struct selinux_state *state,
 				      &context, def_sid);
 	if (rc == -EINVAL && force) {
 		context.str = str;
-		context.len = scontext_len + 1;
+		context.len = strlen(context.str) + 1;
 		str = NULL;
 	} else if (rc)
 		goto out_unlock;
