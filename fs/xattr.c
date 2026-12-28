@@ -612,6 +612,8 @@ getxattr(struct dentry *d, const char __user *name, void __user *value,
 	if (size) {
 		if (size <= ARRAY_SIZE(kvalue_onstack)) {
 			kvalue = kvalue_onstack;
+			/* like kvzalloc() */
+			memset(kvalue, 0, size);
 		} else {
 			if (size > XATTR_SIZE_MAX)
 				size = XATTR_SIZE_MAX;
