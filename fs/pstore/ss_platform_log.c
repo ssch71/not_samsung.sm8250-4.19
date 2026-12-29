@@ -45,6 +45,7 @@
 #define SS_LOGGER_SKIP_COUNT		(4)
 #define SS_LOGGER_STRING_PAD		(1)
 #define SS_LOGGER_HEADER_SIZE		(80)
+#define SS_LOGGER_BUFFER_SIZE		(PAGE_SIZE * 3)
 
 #define SS_LOG_ID_MAIN			(0)
 #define SS_LOG_ID_RADIO			(1)
@@ -516,18 +517,26 @@ static const char *find_tag_name_from_id(int id)
 	return NULL;
 }
 
-static off_t parse_buffer(char *buffer, unsigned char type, off_t pos)
+static off_t parse_buffer(char *buffer, unsigned char type, off_t pos,
+			  size_t count)
 {
 	int buf_len;
 	char *buf = NULL;
 	off_t next = pos;
 
 	buf = kzalloc(MAX_BUFFER_SIZE, GFP_KERNEL);
+	if (!buf)
+		return count;
+
 	switch (type) {
 	case EVENT_TYPE_INT:
 	{
-		int val = get_unaligned((int *)&buffer[pos]);
+		int val;
 
+		if (count < pos + sizeof(int))
+			goto out_short;
+
+		val = get_unaligned((int *)&buffer[pos]);
 		next += sizeof(int);
 		buf_len = scnprintf(buf, MAX_BUFFER_SIZE, "%d", val);
 		logger.func_hook_logger(buf, buf_len);
@@ -535,8 +544,12 @@ static off_t parse_buffer(char *buffer, unsigned char type, off_t pos)
 	break;
 	case EVENT_TYPE_LONG:
 	{
-		long long val = get_unaligned((long long *)&buffer[pos]);
+		long long val;
 
+		if (count < pos + sizeof(long long))
+			goto out_short;
+
+		val = get_unaligned((long long *)&buffer[pos]);
 		next += sizeof(long long);
 		buf_len = scnprintf(buf, MAX_BUFFER_SIZE, "%lld", val);
 		logger.func_hook_logger(buf, buf_len);
@@ -544,16 +557,22 @@ static off_t parse_buffer(char *buffer, unsigned char type, off_t pos)
 	break;
 	case EVENT_TYPE_FLOAT:
 	{
-		buffer += sizeof(float);
+		next += sizeof(float);
 	}
 	break;
 	case EVENT_TYPE_STRING:
 	{
-		unsigned int len = get_unaligned((unsigned int *)&buffer[pos]);
-		unsigned int len_to_copy =
-			min(len, (unsigned int)(MAX_BUFFER_SIZE - 1));
+		unsigned int len, len_to_copy;
 
+		if (count < pos + sizeof(unsigned int))
+			goto out_short;
+
+		len = get_unaligned((unsigned int *)&buffer[pos]);
 		pos += sizeof(unsigned int);
+		len_to_copy = min_t(size_t, len, count - pos);
+		len_to_copy = min(len_to_copy,
+				  (unsigned int)(MAX_BUFFER_SIZE - 1));
+
 		next += sizeof(unsigned int) + len;
 
 		memcpy(buf, &buffer[pos], len_to_copy);
@@ -564,6 +583,10 @@ static off_t parse_buffer(char *buffer, unsigned char type, off_t pos)
 
 	kfree(buf);
 	return next;
+
+out_short:
+	kfree(buf);
+	return count;
 }
 #endif /* CONFIG_SEC_EVENT_LOG */
 
@@ -634,9 +657,9 @@ static inline void __ss_logger_level_text_event_log(char *buffer, size_t count)
 		    *buffer == EVENT_TYPE_INT ||
 		    *buffer == EVENT_TYPE_FLOAT ||
 		    *buffer == EVENT_TYPE_STRING)
-			parse_buffer(buffer, *buffer, 1);
+			parse_buffer(buffer, *buffer, 1, count);
 		else if (*buffer == EVENT_TYPE_LIST) {
-			size_t items = (size_t)buffer[1];
+			size_t items = count > 1 ? (size_t)buffer[1] : 0;
 			size_t i;
 			off_t pos = 0;
 			unsigned char type;
@@ -645,7 +668,7 @@ static inline void __ss_logger_level_text_event_log(char *buffer, size_t count)
 
 			logger.func_hook_logger("[", 1);
 			for (i = 0; i < items; i++) {
-				if (unlikely(pos > count)) {
+				if (unlikely(pos >= count)) {
 					pr_warn("out-of-bound error %zu / %zu",
 							pos, count);
 					break;
@@ -653,7 +676,7 @@ static inline void __ss_logger_level_text_event_log(char *buffer, size_t count)
 
 				type = buffer[pos++];
 
-				pos = parse_buffer(buffer, type, pos);
+				pos = parse_buffer(buffer, type, pos, count);
 				if (i < items -1)
 					logger.func_hook_logger(",", 1);
 			}
@@ -667,6 +690,11 @@ static inline void __ss_logger_level_text_event_log(char *buffer, size_t count)
 
 static inline void __ss_logger_level_text(char *buffer, size_t count)
 {
+	/* the size of the write comes from user space */
+	count = min_t(size_t, count, SS_LOGGER_BUFFER_SIZE);
+	if (!count)
+		return;
+
 	//move to local buffer from pmsg buffer
 	memcpy(logger.buffer, buffer, count);
 
@@ -886,7 +914,7 @@ static int ss_plog_probe(struct platform_device *pdev)
 	platform_log_idx = 0;
 
 	logger.func_hook_logger = ss_hook_logger;
-	logger.buffer = vmalloc(PAGE_SIZE * 3);
+	logger.buffer = vmalloc(SS_LOGGER_BUFFER_SIZE);
 	if (unlikely(!logger.buffer)) {
 		pr_err("Failed to alloc memory for buffer\n");
 		err = -ENOMEM;
