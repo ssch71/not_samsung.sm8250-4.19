@@ -1263,6 +1263,7 @@ static long compat_mtp_ioctl(struct file *fp, unsigned int code,
 		 */
 		if (copy_from_user(&cevent, (void __user *)value,
 			sizeof(cevent))) {
+			mtp_unlock(&dev->ioctl_excl);
 			ret = -EFAULT;
 			goto fail;
 		}
