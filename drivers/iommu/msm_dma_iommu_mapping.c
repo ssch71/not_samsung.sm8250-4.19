@@ -212,7 +212,6 @@ static inline int __msm_dma_map_sg(struct device *dev, struct scatterlist *sg,
 	struct msm_iommu_map *iommu_map;
 	struct msm_iommu_meta *iommu_meta = NULL;
 	int ret = 0;
-	bool extra_meta_ref_taken = false;
 	int late_unmap = !(attrs & DMA_ATTR_NO_DELAYED_UNMAP);
 
 	mutex_lock(&msm_iommu_map_mutex);
@@ -226,10 +225,13 @@ static inline int __msm_dma_map_sg(struct device *dev, struct scatterlist *sg,
 			ret = PTR_ERR(iommu_meta);
 			goto out;
 		}
-		if (late_unmap) {
+		/*
+		 * This one belongs to the buffer and is dropped by
+		 * msm_dma_buf_freed(). Keep it if mapping fails, because
+		 * another thread may have found the meta already.
+		 */
+		if (late_unmap)
 			kref_get(&iommu_meta->ref);
-			extra_meta_ref_taken = true;
-		}
 	} else {
 		kref_get(&iommu_meta->ref);
 	}
@@ -254,6 +256,7 @@ static inline int __msm_dma_map_sg(struct device *dev, struct scatterlist *sg,
 
 		iommu_map->sgl = clone_sgl(sg, nents);
 		if (!iommu_map->sgl) {
+			dma_unmap_sg_attrs(dev, sg, nents, dir, attrs);
 			kfree(iommu_map);
 			ret = -ENOMEM;
 			goto out_unlock;
@@ -318,6 +321,7 @@ static inline int __msm_dma_map_sg(struct device *dev, struct scatterlist *sg,
 				iommu_map->nents, attrs, iommu_map->attrs,
 				start_diff);
 			ret = -EINVAL;
+			goto out_unlock;
 		}
 	}
 	mutex_unlock(&iommu_meta->lock);
@@ -327,8 +331,6 @@ out_unlock:
 	mutex_unlock(&iommu_meta->lock);
 out:
 	if (!IS_ERR(iommu_meta)) {
-		if (extra_meta_ref_taken)
-			msm_iommu_meta_put(iommu_meta);
 		msm_iommu_meta_put(iommu_meta);
 	}
 	return ret;
