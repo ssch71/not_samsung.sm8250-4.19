@@ -3509,6 +3509,9 @@ static inline struct page *
 snd_pcm_default_page_ops(struct snd_pcm_substream *substream, unsigned long ofs)
 {
 	void *vaddr = substream->runtime->dma_area + ofs;
+
+	if (WARN_ON_ONCE(!substream->runtime->dma_area))
+		return NULL;
 	return virt_to_page(vaddr);
 }
 
