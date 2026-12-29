@@ -44,7 +44,8 @@ out:
 	return irq;
 }
 
-#define NUMBER_OF_PROPS	5
+/* up to five properties, plus the empty terminator */
+#define NUMBER_OF_PROPS	6
 int dwc3_host_init(struct dwc3 *dwc)
 {
 	struct property_entry	props[NUMBER_OF_PROPS];
