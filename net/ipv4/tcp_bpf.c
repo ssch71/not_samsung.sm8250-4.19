@@ -65,6 +65,8 @@ int __tcp_bpf_recvmsg(struct sock *sk, struct sk_psock *psock,
 		} while (i != msg_rx->sg.end);
 
 		if (unlikely(peek)) {
+			if (list_is_last(&msg_rx->list, &psock->ingress_msg))
+				break;
 			msg_rx = list_next_entry(msg_rx, list);
 			continue;
 		}
