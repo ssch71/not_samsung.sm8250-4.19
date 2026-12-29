@@ -330,6 +330,11 @@ void rmnet_frag_deaggregate(skb_frag_t *frag, struct rmnet_port *port,
 	u32 packet_len;
 
 	while (offset < skb_frag_size(frag)) {
+		u32 left = skb_frag_size(frag) - offset;
+
+		if (left < sizeof(*maph))
+			return;
+
 		maph = (struct rmnet_map_header *)data;
 		packet_len = ntohs(maph->pkt_len);
 
@@ -347,6 +352,10 @@ void rmnet_frag_deaggregate(skb_frag_t *frag, struct rmnet_port *port,
 			u32 hsize = 0;
 			u8 type;
 
+			if (left < sizeof(*maph) +
+				   sizeof(struct rmnet_map_v5_csum_header))
+				return;
+
 			type = ((struct rmnet_map_v5_coal_header *)
 				(data + sizeof(*maph)))->header_type;
 			switch (type) {
@@ -361,7 +370,7 @@ void rmnet_frag_deaggregate(skb_frag_t *frag, struct rmnet_port *port,
 			packet_len += hsize;
 		}
 
-		if ((int)skb_frag_size(frag) - (int)packet_len < 0)
+		if (packet_len > left)
 			return;
 
 		rmnet_descriptor_add_frag(port, list, skb_frag_page(frag),
