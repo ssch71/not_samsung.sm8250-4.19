@@ -3464,7 +3464,7 @@ static ssize_t cs40l2x_event_cmd_store(struct device *dev,
 	int idx = 0;
 	int ret = 0;
 
-	if (size > MAX_STR_LEN_EVENT_CMD) {
+	if (size >= MAX_STR_LEN_EVENT_CMD) {
 		pr_err("%s: size(%zu) is too long.\n", __func__, size);
 		goto error;
 	}
