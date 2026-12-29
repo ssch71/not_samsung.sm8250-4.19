@@ -1159,10 +1159,8 @@ static int snd_pcm_dev_register(struct snd_device *device)
 		err = snd_register_device(devtype, pcm->card, pcm->device,
 					  &snd_pcm_f_ops[cidx], pcm,
 					  &pcm->streams[cidx].dev);
-		if (err < 0) {
-			list_del_init(&pcm->list);
-			goto unlock;
-		}
+		if (err < 0)
+			goto error;
 
 		for (substream = pcm->streams[cidx].substream; substream; substream = substream->next)
 			snd_pcm_timer_init(substream);
@@ -1173,6 +1171,18 @@ static int snd_pcm_dev_register(struct snd_device *device)
  unlock:
 	mutex_unlock(&register_mutex);
 	return err;
+
+ error:
+	while (--cidx >= 0) {
+		if (!pcm->streams[cidx].substream)
+			continue;
+		snd_unregister_device(&pcm->streams[cidx].dev);
+		for (substream = pcm->streams[cidx].substream; substream;
+		     substream = substream->next)
+			snd_pcm_timer_done(substream);
+	}
+	list_del_init(&pcm->list);
+	goto unlock;
 }
 
 static int snd_pcm_dev_disconnect(struct snd_device *device)

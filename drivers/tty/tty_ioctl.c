@@ -403,8 +403,9 @@ retry_write_wait:
 		if (retval < 0)
 			return retval;
 
-		if (tty_write_lock(tty, 0) < 0)
-			goto retry_write_wait;
+		retval = tty_write_lock(tty, 0);
+		if (retval < 0)
+			return retval;
 
 		/* Racing writer? */
 		if (tty_chars_in_buffer(tty)) {

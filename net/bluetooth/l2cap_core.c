@@ -2013,7 +2013,7 @@ static void l2cap_streaming_send(struct l2cap_chan *chan,
 static int l2cap_ertm_send(struct l2cap_chan *chan)
 {
 	struct sk_buff *skb, *tx_skb;
-	struct l2cap_ctrl *control;
+	struct l2cap_ctrl control;
 	int sent = 0;
 
 	BT_DBG("chan %p", chan);
@@ -2033,17 +2033,13 @@ static int l2cap_ertm_send(struct l2cap_chan *chan)
 
 		skb = chan->tx_send_head;
 
-		bt_cb(skb)->l2cap.retries = 1;
-		control = &bt_cb(skb)->l2cap;
+		control = bt_cb(skb)->l2cap;
+		control.retries = 1;
+		control.final = test_bit(CONN_SEND_FBIT, &chan->conn_state);
+		control.reqseq = chan->buffer_seq;
+		control.txseq = chan->next_tx_seq;
 
-		if (test_and_clear_bit(CONN_SEND_FBIT, &chan->conn_state))
-			control->final = 1;
-
-		control->reqseq = chan->buffer_seq;
-		chan->last_acked_seq = chan->buffer_seq;
-		control->txseq = chan->next_tx_seq;
-
-		__pack_control(chan, control, skb);
+		__pack_control(chan, &control, skb);
 
 		if (chan->fcs == L2CAP_FCS_CRC16) {
 			u16 fcs = crc16(0, (u8 *) skb->data, skb->len);
@@ -2055,8 +2051,16 @@ static int l2cap_ertm_send(struct l2cap_chan *chan)
 		 */
 		tx_skb = skb_clone(skb, GFP_KERNEL);
 
-		if (!tx_skb)
+		if (!tx_skb) {
+			if (chan->fcs == L2CAP_FCS_CRC16)
+				skb_trim(skb, skb->len - L2CAP_FCS_SIZE);
 			break;
+		}
+
+		bt_cb(skb)->l2cap = control;
+		if (control.final)
+			clear_bit(CONN_SEND_FBIT, &chan->conn_state);
+		chan->last_acked_seq = chan->buffer_seq;
 
 		__set_retrans_timer(chan);
 
@@ -2071,7 +2075,7 @@ static int l2cap_ertm_send(struct l2cap_chan *chan)
 			chan->tx_send_head = skb_queue_next(&chan->tx_q, skb);
 
 		l2cap_do_send(chan, tx_skb);
-		BT_DBG("Sent txseq %u", control->txseq);
+		BT_DBG("Sent txseq %u", control.txseq);
 	}
 
 	BT_DBG("Sent %d, %u unacked, %u in ERTM queue", sent,
@@ -2105,11 +2109,11 @@ static void l2cap_ertm_resend(struct l2cap_chan *chan)
 			continue;
 		}
 
-		bt_cb(skb)->l2cap.retries++;
 		control = bt_cb(skb)->l2cap;
+		control.retries++;
 
 		if (chan->max_tx != 0 &&
-		    bt_cb(skb)->l2cap.retries > chan->max_tx) {
+		    control.retries > chan->max_tx) {
 			BT_DBG("Retry limit exceeded (%d)", chan->max_tx);
 			l2cap_send_disconn_req(chan, ECONNRESET);
 			l2cap_seq_list_clear(&chan->retrans_list);
@@ -2117,10 +2121,7 @@ static void l2cap_ertm_resend(struct l2cap_chan *chan)
 		}
 
 		control.reqseq = chan->buffer_seq;
-		if (test_and_clear_bit(CONN_SEND_FBIT, &chan->conn_state))
-			control.final = 1;
-		else
-			control.final = 0;
+		control.final = test_bit(CONN_SEND_FBIT, &chan->conn_state);
 
 		if (skb_cloned(skb)) {
 			/* Cloned sk_buffs are read-only, so we need a
@@ -2135,6 +2136,10 @@ static void l2cap_ertm_resend(struct l2cap_chan *chan)
 			l2cap_seq_list_clear(&chan->retrans_list);
 			break;
 		}
+
+		bt_cb(skb)->l2cap.retries = control.retries;
+		if (control.final)
+			clear_bit(CONN_SEND_FBIT, &chan->conn_state);
 
 		/* Update skb contents */
 		if (test_bit(FLAG_EXT_CTRL, &chan->flags)) {
@@ -4314,6 +4319,11 @@ static inline int l2cap_config_req(struct l2cap_conn *conn,
 
 	BT_DBG("dcid 0x%4.4x flags 0x%2.2x", dcid, flags);
 
+	if (dcid < L2CAP_CID_DYN_START) {
+		cmd_reject_invalid_cid(conn, cmd->ident, dcid, 0);
+		return 0;
+	}
+
 	chan = l2cap_get_chan_by_scid(conn, dcid);
 	if (!chan) {
 		cmd_reject_invalid_cid(conn, cmd->ident, dcid, 0);
@@ -4436,6 +4446,9 @@ static inline int l2cap_config_rsp(struct l2cap_conn *conn,
 	BT_DBG("scid 0x%4.4x flags 0x%2.2x result 0x%2.2x len %d", scid, flags,
 	       result, len);
 
+	if (scid < L2CAP_CID_DYN_START)
+		return 0;
+
 	chan = l2cap_get_chan_by_scid(conn, scid);
 	if (!chan)
 		return 0;
@@ -4552,6 +4565,11 @@ static inline int l2cap_disconnect_req(struct l2cap_conn *conn,
 	dcid = __le16_to_cpu(req->dcid);
 
 	BT_DBG("scid 0x%4.4x dcid 0x%4.4x", scid, dcid);
+
+	if (dcid < L2CAP_CID_DYN_START || scid < L2CAP_CID_DYN_START) {
+		cmd_reject_invalid_cid(conn, cmd->ident, dcid, scid);
+		return 0;
+	}
 
 	chan = l2cap_get_chan_by_scid(conn, dcid);
 	if (!chan) {
@@ -5867,6 +5885,9 @@ static inline int l2cap_le_credits(struct l2cap_conn *conn,
 
 	BT_DBG("cid 0x%4.4x credits 0x%4.4x", cid, credits);
 
+	if (cid < L2CAP_CID_DYN_START)
+		return -EBADSLT;
+
 	chan = l2cap_get_chan_by_dcid(conn, cid);
 	if (!chan)
 		return -EBADSLT;
@@ -5995,7 +6016,13 @@ static inline void l2cap_le_sig_channel(struct l2cap_conn *conn,
 
 	BT_DBG("code 0x%2.2x len %d id 0x%2.2x", cmd->code, len, cmd->ident);
 
-	if (len != skb->len || !cmd->ident) {
+	/* Identifier 0x00 is invalid, but some devices let their identifier
+	 * counter wrap to it. LE Flow Control Credit has no response, so the
+	 * identifier is not needed to process it, and dropping the packet
+	 * loses the credits, which eventually stalls the channel.
+	 */
+	if (len != skb->len ||
+	    (!cmd->ident && cmd->code != L2CAP_LE_CREDITS)) {
 		BT_DBG("corrupted command");
 		goto drop;
 	}
@@ -6005,6 +6032,10 @@ static inline void l2cap_le_sig_channel(struct l2cap_conn *conn,
 		struct l2cap_cmd_rej_unk rej;
 
 		BT_ERR("Wrong link type (%d)", err);
+
+		/* A reject must echo the identifier, and 0 is not a valid one */
+		if (!cmd->ident)
+			goto drop;
 
 		rej.reason = cpu_to_le16(L2CAP_REJ_NOT_UNDERSTOOD);
 		l2cap_send_cmd(conn, cmd->ident, L2CAP_COMMAND_REJ,

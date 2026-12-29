@@ -397,6 +397,10 @@ static bool jump_label_can_update(struct jump_entry *entry, bool init)
 	return true;
 }
 
+void __weak arch_jump_label_transform_apply(void)
+{
+}
+
 static void __jump_label_update(struct static_key *key,
 				struct jump_entry *entry,
 				struct jump_entry *stop,
@@ -406,6 +410,9 @@ static void __jump_label_update(struct static_key *key,
 		if (jump_label_can_update(entry, init))
 			arch_jump_label_transform(entry, jump_label_type(entry));
 	}
+
+	/* Let the architecture make sure that all CPUs see the new code */
+	arch_jump_label_transform_apply();
 }
 
 void __init jump_label_init(void)

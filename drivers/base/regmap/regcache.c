@@ -112,8 +112,18 @@ static int regcache_hw_init(struct regmap *map)
 
 err_free:
 	kfree(map->reg_defaults);
+	map->reg_defaults = NULL;
 
 	return ret;
+}
+
+static void regcache_hw_exit(struct regmap *map)
+{
+	if (map->cache_free) {
+		kfree(map->reg_defaults_raw);
+		map->reg_defaults_raw = NULL;
+		map->cache_free = false;
+	}
 }
 
 int regcache_init(struct regmap *map, const struct regmap_config *config)
@@ -201,22 +211,24 @@ int regcache_init(struct regmap *map, const struct regmap_config *config)
 
 err_free:
 	kfree(map->reg_defaults);
-	if (map->cache_free)
-		kfree(map->reg_defaults_raw);
+	map->reg_defaults = NULL;
+	regcache_hw_exit(map);
 
 	return ret;
 }
 
 void regcache_exit(struct regmap *map)
 {
-	if (map->cache_type == REGCACHE_NONE)
+	if (map->cache_type == REGCACHE_NONE) {
+		regcache_hw_exit(map);
 		return;
+	}
 
 	BUG_ON(!map->cache_ops);
 
 	kfree(map->reg_defaults);
-	if (map->cache_free)
-		kfree(map->reg_defaults_raw);
+	map->reg_defaults = NULL;
+	regcache_hw_exit(map);
 
 	if (map->cache_ops->exit) {
 		dev_dbg(map->dev, "Destroying %s cache\n",
@@ -475,7 +487,7 @@ int regcache_drop_region(struct regmap *map, unsigned int min,
 {
 	int ret = 0;
 
-	if (!map->cache_ops || !map->cache_ops->drop)
+	if (!map->cache_ops || !map->cache_ops->drop || min > max)
 		return -EINVAL;
 
 	map->lock(map->lock_arg);
