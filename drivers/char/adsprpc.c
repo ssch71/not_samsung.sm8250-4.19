@@ -2629,8 +2629,14 @@ static int fastrpc_init_process(struct fastrpc_file *fl,
 	int proc_attrs = uproc->attrs & FASTRPC_MODE_UNSIGNED_MODULE;
 	int unsigned_request = proc_attrs && init_flags;
 	int cid = fl->cid;
-	struct fastrpc_channel_ctx *chan = &me->channel[cid];
+	struct fastrpc_channel_ctx *chan = NULL;
 	struct fastrpc_buf *init_mem;
+	bool creating = false;
+
+	VERIFY(err, cid >= ADSP_DOMAIN_ID && cid < NUM_CHANNELS);
+	if (err)
+		return -ECHRNG;
+	chan = &me->channel[cid];
 
 	if (chan->unsigned_support &&
 		fl->dev_minor == MINOR_NUM_DEV) {
@@ -2703,6 +2709,7 @@ static int fastrpc_init_process(struct fastrpc_file *fl,
 			return err;
 		}
 		fl->dsp_process_state = PROCESS_CREATE_IS_INPROGRESS;
+		creating = true;
 		spin_unlock(&fl->hlock);
 		inbuf.pgid = fl->tgid;
 		inbuf.namelen = strlen(current->comm) + 1;
@@ -2920,8 +2927,13 @@ bail:
 	spin_lock(&fl->hlock);
 	locked = 1;
 	if (err) {
-		fl->dsp_process_state = PROCESS_CREATE_DEFAULT;
-		if (!IS_ERR_OR_NULL(fl->init_mem)) {
+		/*
+		 * The state and the memory belong to the call that creates the
+		 * process. Another failed call must not take them away.
+		 */
+		if (creating)
+			fl->dsp_process_state = PROCESS_CREATE_DEFAULT;
+		if (creating && !IS_ERR_OR_NULL(fl->init_mem)) {
 			init_mem = fl->init_mem;
 			fl->init_mem = NULL;
 			locked = 0;
