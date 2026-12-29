@@ -1740,7 +1740,13 @@ void sec_ts_set_grip_type(struct sec_ts_data *ts, u8 set_type)
 
 struct sec_ts_data *g_ts;
 
-static ssize_t sec_ts_tsp_cmoffset_all_read(struct file *file, char __user *buf,
+/*
+ * The text that these two files show is built at offset 0 and freed at the end,
+ * in a buffer that all readers share.
+ */
+static DEFINE_MUTEX(sec_ts_proc_lock);
+
+static ssize_t __sec_ts_tsp_cmoffset_all_read(struct file *file, char __user *buf,
 					size_t len, loff_t *offset)
 {
 	struct sec_ts_data *ts;
@@ -1783,6 +1789,9 @@ static ssize_t sec_ts_tsp_cmoffset_all_read(struct file *file, char __user *buf,
 		retlen_main = strlen(ts->cmoffset_main_proc);
 		retlen_miscal = strlen(ts->miscal_proc);
 
+		/* an earlier reader may have stopped halfway */
+		kfree(ts->cmoffset_all_proc);
+		retlen = 0;
 		ts->cmoffset_all_proc = kzalloc(ts->proc_cmoffset_all_size, GFP_KERNEL);
 		if (!ts->cmoffset_all_proc){
 			input_err(true, &ts->client->dev, "%s : kzalloc fail (cmoffset_all_proc)\n", __func__);
@@ -1816,15 +1825,26 @@ static ssize_t sec_ts_tsp_cmoffset_all_read(struct file *file, char __user *buf,
 	if (count < len) {
 		input_info(true, &ts->client->dev, "%s : print all & free cmoffset_all_proc [%d][%d]\n",
 					__func__, retlen, offset);
-		if (ts->cmoffset_all_proc)
-			kfree(ts->cmoffset_all_proc);
+		kfree(ts->cmoffset_all_proc);
+		ts->cmoffset_all_proc = NULL;
 		retlen = 0;
 	}
 
 	return count;
 }
 
-static ssize_t sec_ts_tsp_fail_hist_all_read(struct file *file, char __user *buf,
+static ssize_t sec_ts_tsp_cmoffset_all_read(struct file *file, char __user *buf,
+					size_t len, loff_t *offset)
+{
+	ssize_t ret;
+
+	mutex_lock(&sec_ts_proc_lock);
+	ret = __sec_ts_tsp_cmoffset_all_read(file, buf, len, offset);
+	mutex_unlock(&sec_ts_proc_lock);
+	return ret;
+}
+
+static ssize_t __sec_ts_tsp_fail_hist_all_read(struct file *file, char __user *buf,
 					size_t len, loff_t *offset)
 {
 	struct sec_ts_data *ts;
@@ -1867,6 +1887,9 @@ static ssize_t sec_ts_tsp_fail_hist_all_read(struct file *file, char __user *buf
 		retlen_sub = strlen(ts->fail_hist_sub_proc);
 		retlen_main = strlen(ts->fail_hist_main_proc);
 
+		/* an earlier reader may have stopped halfway */
+		kfree(ts->fail_hist_all_proc);
+		retlen = 0;
 		ts->fail_hist_all_proc = kzalloc(ts->proc_fail_hist_all_size, GFP_KERNEL);
 		if (!ts->fail_hist_all_proc){
 			input_err(true, &ts->client->dev, "%s : kzalloc fail (fail_hist_all_proc)\n", __func__);
@@ -1900,12 +1923,23 @@ static ssize_t sec_ts_tsp_fail_hist_all_read(struct file *file, char __user *buf
 	if (count < len) {
 		input_info(true, &ts->client->dev, "%s : print all & free fail_hist_all_proc [%d][%d]\n",
 					__func__, retlen, offset);
-		if (ts->fail_hist_all_proc)
-			kfree(ts->fail_hist_all_proc);
+		kfree(ts->fail_hist_all_proc);
+		ts->fail_hist_all_proc = NULL;
 		retlen = 0;
 	}
 
 	return count;
+}
+
+static ssize_t sec_ts_tsp_fail_hist_all_read(struct file *file, char __user *buf,
+					size_t len, loff_t *offset)
+{
+	ssize_t ret;
+
+	mutex_lock(&sec_ts_proc_lock);
+	ret = __sec_ts_tsp_fail_hist_all_read(file, buf, len, offset);
+	mutex_unlock(&sec_ts_proc_lock);
+	return ret;
 }
 
 static ssize_t sec_ts_tsp_cmoffset_read(struct file *file, char __user *buf,
