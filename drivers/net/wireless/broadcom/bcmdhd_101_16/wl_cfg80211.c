@@ -12569,6 +12569,14 @@ static s32 wl_get_assoc_ies(struct bcm_cfg80211 *cfg, struct net_device *ndev)
 		bzero(conn_info->resp_ie, sizeof(conn_info->resp_ie));
 	}
 
+	/* The lengths come from the firmware and the AP, extra_buf is limited */
+	if (assoc_info.req_len > WL_EXTRA_BUF_MAX ||
+		assoc_info.resp_len > WL_EXTRA_BUF_MAX) {
+		WL_ERR(("wrong assoc info len req %d resp %d\n",
+			assoc_info.req_len, assoc_info.resp_len));
+		return BCME_BADLEN;
+	}
+
 	if (assoc_info.req_len) {
 		err = wldev_iovar_getbuf(ndev, "assoc_req_ies", NULL, 0, cfg->extra_buf,
 			assoc_info.req_len, NULL);
@@ -12584,6 +12592,12 @@ static s32 wl_get_assoc_ies(struct bcm_cfg80211 *cfg, struct net_device *ndev)
 		conn_info->req_ie_len = (uint32)(assoc_info.req_len
 						- sizeof(struct dot11_assoc_req));
 		if (assoc_info.flags & WLC_ASSOC_REQ_IS_REASSOC) {
+			if (conn_info->req_ie_len < ETHER_ADDR_LEN) {
+				WL_ERR(("reassoc req_len %d is too short\n",
+					assoc_info.req_len));
+				conn_info->req_ie_len = 0;
+				return BCME_BADLEN;
+			}
 			conn_info->req_ie_len -= ETHER_ADDR_LEN;
 		}
 		if (conn_info->req_ie_len <= MAX_REQ_LINE)
@@ -12591,6 +12605,8 @@ static s32 wl_get_assoc_ies(struct bcm_cfg80211 *cfg, struct net_device *ndev)
 		else {
 			WL_ERR(("IE size %d above max %d size \n",
 				conn_info->req_ie_len, MAX_REQ_LINE));
+			/* nothing was copied, do not report more than we have */
+			conn_info->req_ie_len = 0;
 			return err;
 		}
 	} else {
@@ -12616,6 +12632,7 @@ static s32 wl_get_assoc_ies(struct bcm_cfg80211 *cfg, struct net_device *ndev)
 		} else {
 			WL_ERR(("IE size %d above max %d size \n",
 				conn_info->resp_ie_len, MAX_REQ_LINE));
+			conn_info->resp_ie_len = 0;
 			return err;
 		}
 
