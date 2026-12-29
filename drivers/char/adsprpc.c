@@ -1175,8 +1175,11 @@ static int fastrpc_mmap_create(struct fastrpc_file *fl, int fd,
 	*ppmap = map;
 
 bail:
-	if (err && map)
+	if (err && map) {
+		/* nobody else has seen the map, drop the persist reference */
+		map->refs = 1;
 		fastrpc_mmap_free(map, 0);
+	}
 	return err;
 }
 
