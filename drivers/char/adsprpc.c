@@ -4383,6 +4383,7 @@ static int fastrpc_get_info(struct fastrpc_file *fl, uint32_t *info)
 {
 	int err = 0;
 	uint32_t cid;
+	bool locked = false;
 	struct fastrpc_apps *me = &gfa;
 
 	VERIFY(err, fl != NULL);
@@ -4392,6 +4393,9 @@ static int fastrpc_get_info(struct fastrpc_file *fl, uint32_t *info)
 	if (err)
 		goto bail;
 	cid = *info;
+	/* only one caller may select the channel and take a session */
+	mutex_lock(&fl->internal_map_mutex);
+	locked = true;
 	if (fl->cid == -1) {
 		struct fastrpc_channel_ctx *chan = &me->channel[cid];
 
@@ -4428,6 +4432,8 @@ static int fastrpc_get_info(struct fastrpc_file *fl, uint32_t *info)
 	}
 	*info = (fl->sctx->smmu.enabled ? 1 : 0);
 bail:
+	if (locked)
+		mutex_unlock(&fl->internal_map_mutex);
 	return err;
 }
 
