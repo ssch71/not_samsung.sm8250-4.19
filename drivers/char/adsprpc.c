@@ -1858,7 +1858,8 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 			copylen = ALIGN(copylen, BALIGN);
 		mstart = ctx->overps[oix]->mstart;
 		mend = ctx->overps[oix]->mend;
-		VERIFY(err, (mend - mstart) <= LONG_MAX);
+		/* at most 255 buffers, so the sum cannot wrap around */
+		VERIFY(err, (mend - mstart) <= INT_MAX);
 		if (err)
 			goto bail;
 		copylen += mend - mstart;
