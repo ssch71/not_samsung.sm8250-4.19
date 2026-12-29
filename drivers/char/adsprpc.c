@@ -3813,7 +3813,7 @@ static int fastrpc_rpmsg_callback(struct rpmsg_device *rpdev, void *data,
 	unsigned long irq_flags = 0;
 
 	cid = get_cid_from_rpdev(rpdev);
-	VERIFY(err, (cid >= ADSP_DOMAIN_ID && cid <= NUM_CHANNELS));
+	VERIFY(err, (cid >= ADSP_DOMAIN_ID && cid < NUM_CHANNELS));
 	if (err)
 		goto bail;
 
@@ -4608,6 +4608,8 @@ static int fastrpc_get_dsp_info(struct fastrpc_ioctl_dsp_capabilities *dsp_cap,
 
 	K_COPY_FROM_USER(err, 0, dsp_cap, param,
 			sizeof(struct fastrpc_ioctl_dsp_capabilities));
+	if (err)
+		goto bail;
 	VERIFY(err, dsp_cap->domain < NUM_CHANNELS);
 	if (err)
 		goto bail;
