@@ -660,7 +660,7 @@ void light_lcd_version_dualization(struct adsp_data *data)
 			sizeof(char) * LIGHT_LCD_TYPE_STRING_LENGTH,
 			&file_filp->f_pos);
 		if (ret < 0) {
-			pr_err("[FACTORY] %s: fd read fail(%s): %d\n",
+			pr_err("[FACTORY] %s: fd read fail: %d\n",
 				__func__, ret);
 		} else {
 			ver_str[LIGHT_LCD_TYPE_STRING_LENGTH - 1] = '\0';

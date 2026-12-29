@@ -1877,10 +1877,10 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 		size = iommu_map_sg(domain, iova, table->sgl, table->nents,
 				IOMMU_READ | IOMMU_WRITE);
 
-		if (size < 0) {
+		if (!size) {
 			CAM_ERR(CAM_SMMU, "IOMMU mapping failed");
 			rc = cam_smmu_free_iova(iova,
-				size, iommu_cb_set.cb_info[idx].handle);
+				*len_ptr, iommu_cb_set.cb_info[idx].handle);
 			if (rc)
 				CAM_ERR(CAM_SMMU, "IOVA free failed");
 			rc = -ENOMEM;

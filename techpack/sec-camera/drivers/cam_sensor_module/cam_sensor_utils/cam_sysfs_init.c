@@ -4373,7 +4373,7 @@ static ssize_t rear_tof_ae_value_show(struct device *dev,
 {
 	struct cam_camera_slave_info *slave_info;
 	uint32_t ae_value = 0;
-	uint32_t reg_data3, reg_data2, reg_data1, reg_data0 = 0;
+	uint32_t reg_data3 = 0, reg_data2 = 0, reg_data1 = 0, reg_data0 = 0;
 	int rc = 0;
 
 	if(g_s_ctrl_tof == NULL)
@@ -4410,7 +4410,7 @@ static ssize_t rear_tof_ae_value_store(struct device *dev,
 {
 	struct cam_camera_slave_info *slave_info;
 	uint32_t value = 0;
-	uint32_t reg_data3, reg_data2, reg_data1, reg_data0 = 0;
+	uint32_t reg_data3 = 0, reg_data2 = 0, reg_data1 = 0, reg_data0 = 0;
 	uint32_t hmax = 0x02FE;
 
 	if(g_s_ctrl_tof == NULL)
@@ -4456,7 +4456,7 @@ static ssize_t rear_tof_check_pd_show(struct device *dev,
 {
 	struct cam_camera_slave_info *slave_info;
 	uint32_t value = 0;
-	uint32_t reg_data1, reg_data0 = 0;
+	uint32_t reg_data1 = 0, reg_data0 = 0;
 	int rc = 0;
 
 	if(g_s_ctrl_tof == NULL)
@@ -4577,7 +4577,7 @@ static ssize_t rear_tof_laser_error_flag_show(struct device *dev,
 {
 	struct cam_camera_slave_info *slave_info;
 	uint32_t value = 0;
-	uint32_t reg_data1, reg_data0 = 0;
+	uint32_t reg_data1 = 0, reg_data0 = 0;
 	int rc = 0;
 
 	if(g_s_ctrl_tof == NULL)
@@ -5362,7 +5362,7 @@ static ssize_t front_tof_ae_value_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	uint32_t ae_value = 0;
-	uint32_t reg_data3, reg_data2, reg_data1, reg_data0 = 0;
+	uint32_t reg_data3 = 0, reg_data2 = 0, reg_data1 = 0, reg_data0 = 0;
 	int rc = 0;
 
 	if(g_s_ctrl_tof == NULL)
@@ -5393,7 +5393,7 @@ static ssize_t front_tof_ae_value_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t size)
 {
  	uint32_t value = 0;
-	uint32_t reg_data3, reg_data2, reg_data1, reg_data0 = 0;
+	uint32_t reg_data3 = 0, reg_data2 = 0, reg_data1 = 0, reg_data0 = 0;
 	uint32_t hmax = 0x02FE;
 
         if(g_s_ctrl_tof == NULL)
@@ -5431,7 +5431,7 @@ static ssize_t front_tof_check_pd_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	uint32_t value = 0;
-	uint32_t reg_data1, reg_data0 = 0;
+	uint32_t reg_data1 = 0, reg_data0 = 0;
 	int rc = 0;
 
 	if(g_s_ctrl_tof == NULL)

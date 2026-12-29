@@ -1075,7 +1075,7 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 
 	gpio_array = kcalloc(gpio_array_size, sizeof(uint16_t), GFP_KERNEL);
 	if (!gpio_array)
-		goto free_gpio_conf;
+		return -ENOMEM;
 
 	for (i = 0; i < gpio_array_size; i++) {
 		gpio_array[i] = of_get_gpio(of_node, i);
@@ -1083,8 +1083,10 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 	}
 
 	gconf = kzalloc(sizeof(*gconf), GFP_KERNEL);
-	if (!gconf)
-		return -ENOMEM;
+	if (!gconf) {
+		rc = -ENOMEM;
+		goto free_gpio_array;
+	}
 
 	rc = cam_soc_util_get_dt_gpio_req_tbl(of_node, gconf, gpio_array,
 		gpio_array_size);
@@ -1111,7 +1113,6 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 
 free_gpio_array:
 	kfree(gpio_array);
-free_gpio_conf:
 	kfree(gconf);
 	soc_info->gpio_data = NULL;
 

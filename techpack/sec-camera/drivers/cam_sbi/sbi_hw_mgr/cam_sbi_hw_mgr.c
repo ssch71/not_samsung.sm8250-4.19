@@ -1392,7 +1392,7 @@ static int cam_sbi_hw_mgr_acquire_hw_for_ctx(
 	/* Acquire custom csid */
 	rc = cam_sbi_hw_mgr_acquire_csid_res(hw_mgr_ctx, in_port_info);
 	if (rc) {
-		CAM_ERR(CAM_SBI, "Custom csid acquire failed rc %d");
+		CAM_ERR(CAM_SBI, "Custom csid acquire failed rc %d", rc);
 		goto err;
 	}
 

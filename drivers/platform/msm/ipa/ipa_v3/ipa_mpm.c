@@ -1886,7 +1886,7 @@ int ipa_mpm_notify_wan_state(struct wan_ioctl_notify_wan_state *state)
 		ret = ipa_mpm_vote_unvote_pcie_clk(CLK_ON, probe_id,
 			false, &is_acted);
 		if (ret) {
-			IPA_MPM_ERR("Err %d cloking on PCIe clk %d\n", ret);
+			IPA_MPM_ERR("Err %d cloking on PCIe clk\n", ret);
 			return ret;
 		}
 
@@ -2828,7 +2828,7 @@ int ipa_mpm_mhip_xdci_pipe_enable(enum ipa_usb_teth_prot xdci_teth_prot)
 	int probe_id = IPA_MPM_MHIP_CH_ID_MAX;
 	int i;
 	enum ipa_mpm_mhip_client_type mhip_client;
-	enum mhip_status_type status;
+	enum mhip_status_type status = MHIP_STATUS_SUCCESS;
 	int pipe_idx;
 	bool is_acted = true;
 	int ret = 0;

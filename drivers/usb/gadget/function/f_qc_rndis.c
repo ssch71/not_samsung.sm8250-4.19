@@ -742,7 +742,7 @@ static int rndis_qc_set_alt(struct usb_function *f, unsigned int intf,
 		if (src_connection_idx < 0 || dst_connection_idx < 0) {
 			pr_err("%s: usb_bam_get_connection_idx failed\n",
 				__func__);
-			return ret;
+			return -EINVAL;
 		}
 		if (ipa_data_connect(&rndis->bam_port, USB_IPA_FUNC_RNDIS,
 				src_connection_idx, dst_connection_idx))
