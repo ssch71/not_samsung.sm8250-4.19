@@ -1338,6 +1338,21 @@ int diag_md_session_create(int mode, int peripheral_mask, int proc)
 		return -EINVAL;
 
 	mutex_lock(&driver->md_session_lock);
+	/*
+	 * Look for a clash before anything is set up: the session must not be
+	 * freed once the map points to it, and one that was found by its pid
+	 * is in use already.
+	 */
+	for (i = 0; i < NUM_MD_SESSIONS; i++) {
+		if ((MD_PERIPHERAL_MASK(i) & peripheral_mask) == 0)
+			continue;
+		if (driver->md_session_map[proc][i] != NULL) {
+			DIAG_LOG(DIAG_DEBUG_USERSPACE,
+				 "another instance present for %d\n", i);
+			mutex_unlock(&driver->md_session_lock);
+			return -EEXIST;
+		}
+	}
 	new_session = diag_md_session_get_pid(current->tgid);
 	if (!new_session) {
 		new_session = kzalloc(sizeof(struct diag_md_session_t),
@@ -1393,12 +1408,6 @@ int diag_md_session_create(int mode, int peripheral_mask, int proc)
 	for (i = 0; i < NUM_MD_SESSIONS; i++) {
 		if ((MD_PERIPHERAL_MASK(i) & peripheral_mask) == 0)
 			continue;
-		if (driver->md_session_map[proc][i] != NULL) {
-			DIAG_LOG(DIAG_DEBUG_USERSPACE,
-				 "another instance present for %d\n", i);
-			err = -EEXIST;
-			goto fail_peripheral;
-		}
 		new_session->peripheral_mask[proc] |= MD_PERIPHERAL_MASK(i);
 		driver->md_session_map[proc][i] = new_session;
 		driver->md_session_mask[proc] |= MD_PERIPHERAL_MASK(i);
@@ -1461,7 +1470,7 @@ static void diag_md_session_close(int pid)
 	diag_event_mask_free(session_info->event_mask);
 	kfree(session_info->event_mask);
 	session_info->event_mask = NULL;
-	del_timer(&session_info->hdlc_reset_timer);
+	del_timer_sync(&session_info->hdlc_reset_timer);
 	for (proc = 0; proc < NUM_DIAG_MD_DEV; proc++) {
 		for (i = 0; i < NUM_MD_SESSIONS && !found; i++) {
 			if (driver->md_session_map[proc][i] != NULL)
