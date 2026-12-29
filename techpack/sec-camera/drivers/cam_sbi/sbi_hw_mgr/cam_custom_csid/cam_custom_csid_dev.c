@@ -53,15 +53,16 @@ int cam_custom_csid_reserve(void *hw_priv, void *reserve_args,
 	rc = cam_ife_csid_cid_reserve(csid_hw, reserv);
 	if (rc < 0) {
 		CAM_ERR(CAM_SBI, "Failed in reserving the cid : %d", rc);
-		return rc;
+		goto end;
 	}
 
 	rc = cam_ife_csid_path_reserve(csid_hw, reserv);
 	if (rc < 0) {
 		CAM_ERR(CAM_SBI, "Failed in csid path reserve: %d", rc);
-		return rc;
+		goto end;
 	}
 
+end:
 	mutex_unlock(&csid_hw->hw_info->hw_mutex);
 
 	return rc;

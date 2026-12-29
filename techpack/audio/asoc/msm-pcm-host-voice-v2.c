@@ -670,8 +670,11 @@ static void hpcm_copy_playback_data_from_queue(struct dai_data *dai_data,
 		list_del(&buf_node->list);
 		*len = buf_node->frame.len;
 		if (*len > HPCM_MAX_VOC_PKT_SIZE) {
+			list_add_tail(&buf_node->list, &dai_data->free_queue);
+			spin_unlock_irqrestore(&dai_data->dsp_lock, dsp_flags);
 			pr_err("%s: Playback data len %d overflow\n",
 					__func__, *len);
+			*len = 0;
 			return;
 		}
 		memcpy((u8 *)dai_data->vocpcm_ion_buffer.kvaddr,

@@ -849,8 +849,8 @@ int synx_import(s32 synx_obj, u32 import_key, s32 *new_synx_obj)
 		if (is_merged_synx(row)) {
 			memset(row, 0, sizeof(*row));
 			clear_bit(index, synx_dev->bitmap);
-			mutex_unlock(&synx_dev->row_locks[index]);
 		}
+		mutex_unlock(&synx_dev->row_locks[index]);
 		/* release the reference obtained during export */
 		dma_fence_put(fence);
 		kfree(obj_node);

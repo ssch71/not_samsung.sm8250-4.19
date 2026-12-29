@@ -450,11 +450,13 @@ static int msm_transcode_loopback_set_params(struct snd_compr_stream *cstream,
 	rtd = snd_pcm_substream_chip(cstream);
 	if (!rtd) {
 		pr_err("%s: rtd is NULL\n", __func__);
+		mutex_unlock(&trans->lock);
 		return -EINVAL;
 	}
 	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
 	if (!component) {
 		pr_err("%s: component is NULL\n", __func__);
+		mutex_unlock(&trans->lock);
 		return -EINVAL;
 	}
 	pdata = snd_soc_component_get_drvdata(component);

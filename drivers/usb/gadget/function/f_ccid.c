@@ -721,6 +721,7 @@ static ssize_t ccid_bulk_read(struct file *fp, char __user *buf,
 requeue_req:
 	spin_lock_irqsave(&ccid_dev->lock, flags);
 	if (!atomic_read(&ccid_dev->online)) {
+		spin_unlock_irqrestore(&ccid_dev->lock, flags);
 		pr_debug("%s: USB cable not connected\n", __func__);
 		return -ENODEV;
 	}

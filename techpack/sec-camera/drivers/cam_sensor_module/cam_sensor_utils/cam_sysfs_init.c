@@ -3110,7 +3110,7 @@ static ssize_t rear_actuator_power_store(struct device *dev,
 		if (rc < 0) {
 			pr_info("%s: actuator power down fail", __func__);
 			actuator_power = 0;
-			return 0;
+			break;
 		}
 		actuator_power = 0;
 		break;

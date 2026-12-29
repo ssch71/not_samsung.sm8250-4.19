@@ -425,7 +425,8 @@ int get_hall_angle_data(int32_t *raw_data)
 
 	if (cnt >= TIMEOUT_CNT) {
 		pr_err("[FACTORY] %s: Timeout!!!\n", __func__);
-                return -1;
+		mutex_unlock(&data->digital_hall_mutex);
+		return -1;
 	}
 
 	pr_info("[FACTORY] %s - st %d/%d, akm %d/%d, lf %d/%d, hall %d/%d/%d(uT)\n",
