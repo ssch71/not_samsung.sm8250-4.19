@@ -594,17 +594,32 @@ static void kgsl_syncsource_cleanup(struct kgsl_process_private *private,
 {
 	struct kgsl_syncsource_fence *sfence, *next;
 	unsigned long flags;
+	LIST_HEAD(temp);
 
 	/* Signal all fences to release any callbacks */
 	spin_lock_irqsave(&syncsource->lock, flags);
 
 	list_for_each_entry_safe(sfence, next, &syncsource->child_list_head,
 				child_list) {
+		/*
+		 * A callback may drop the last reference, and the release
+		 * takes syncsource->lock again. Hold one until it is unlocked.
+		 */
+		if (!kref_get_unless_zero(&sfence->fence.refcount)) {
+			list_del_init(&sfence->child_list);
+			continue;
+		}
+
 		dma_fence_signal_locked(&sfence->fence);
-		list_del_init(&sfence->child_list);
+		list_move_tail(&sfence->child_list, &temp);
 	}
 
 	spin_unlock_irqrestore(&syncsource->lock, flags);
+
+	list_for_each_entry_safe(sfence, next, &temp, child_list) {
+		list_del_init(&sfence->child_list);
+		dma_fence_put(&sfence->fence);
+	}
 
 	/* put reference from syncsource creation */
 	kgsl_syncsource_put(syncsource);
