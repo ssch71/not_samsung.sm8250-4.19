@@ -2142,6 +2142,7 @@ static int rmnet_ipa_send_coalesce_notification(uint8_t qmap_id,
 	rc = ipa_send_msg(&msg_meta, coalesce_info, ipa3_wwan_msg_free_cb);
 	if (rc) {
 		IPAWANERR("ipa_send_msg failed: %d\n", rc);
+		kfree(coalesce_info);
 		return -EFAULT;
 	}
 	IPAWANDBG("qmap-id(%d),enable(%d),tcp(%d),udp(%d)\n",

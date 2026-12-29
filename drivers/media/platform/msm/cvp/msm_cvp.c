@@ -790,8 +790,13 @@ static int msm_cvp_map_buf(struct msm_cvp_inst *inst,
 		frame = NULL;
 	}
 
-	if (!offset || !buf_num)
+	if (!offset || !buf_num) {
+		if (frame) {
+			DEINIT_MSM_CVP_LIST(&frame->bufs);
+			kmem_cache_free(cvp_driver->frame_cache, frame);
+		}
 		return 0;
+	}
 
 	for (i = 0; i < buf_num; i++) {
 		buf_ptr = (struct cvp_buf_desc *)
@@ -1487,7 +1492,7 @@ static void aggregate_power_update(struct msm_cvp_core *core,
 			i = 1;
 		}
 		dprintk(CVP_PROF, "pwrUpdate %pK fdu %u od %u mpu %u ica %u\n",
-			inst->prop.fdu_cycles,
+			inst, inst->prop.fdu_cycles,
 			inst->prop.od_cycles,
 			inst->prop.mpu_cycles,
 			inst->prop.ica_cycles);
@@ -1779,7 +1784,8 @@ static int msm_cvp_request_power(struct msm_cvp_inst *inst,
 	rc = adjust_bw_freqs();
 	if (rc) {
 		memset(&inst->power, 0x0, sizeof(inst->power));
-		dprintk(CVP_ERR, "Instance %pK power request out of range\n");
+		dprintk(CVP_ERR, "Instance %pK power request out of range\n",
+			inst);
 	}
 
 	mutex_unlock(&core->lock);
