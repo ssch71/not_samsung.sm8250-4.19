@@ -663,22 +663,31 @@ static void __rmnet_frag_segment_data(struct rmnet_frag_descriptor *coal_desc,
 	struct rmnet_priv *priv = netdev_priv(coal_desc->dev);
 	struct rmnet_frag_descriptor *new_frag;
 	u8 *hdr_start = rmnet_frag_data_ptr(coal_desc);
-	u32 offset;
+	u32 offset, len;
+
+	/* Do not go past the end of the received frame */
+	offset = coal_desc->ip_len + coal_desc->trans_len +
+		 coal_desc->data_offset;
+	len = coal_desc->gso_size * coal_desc->gso_segs;
+	if (offset + len > skb_frag_size(&coal_desc->frag)) {
+		priv->stats.coal.coal_hdr_nlo_err++;
+		coal_desc->gso_segs = 0;
+		return;
+	}
 
 	new_frag = rmnet_get_frag_descriptor(port);
 	if (!new_frag)
 		return;
 
 	/* Account for header lengths to access the data start */
-	offset = coal_desc->frag.page_offset + coal_desc->ip_len +
-		 coal_desc->trans_len + coal_desc->data_offset;
+	offset += coal_desc->frag.page_offset;
 
 	/* Header information and most metadata is the same as the original */
 	memcpy(new_frag, coal_desc, sizeof(*coal_desc));
 	INIT_LIST_HEAD(&new_frag->list);
 	INIT_LIST_HEAD(&new_frag->sub_frags);
 	rmnet_frag_fill(new_frag, skb_frag_page(&coal_desc->frag), offset,
-			coal_desc->gso_size * coal_desc->gso_segs);
+			len);
 
 	if (coal_desc->trans_proto == IPPROTO_TCP) {
 		struct tcphdr *th;
@@ -753,6 +762,7 @@ rmnet_frag_segment_coal_data(struct rmnet_frag_descriptor *coal_desc,
 	struct iphdr *iph;
 	struct rmnet_priv *priv = netdev_priv(coal_desc->dev);
 	struct rmnet_map_v5_coal_header *coal_hdr;
+	u32 frag_size;
 	u16 pkt_len;
 	u8 pkt, total_pkt = 0;
 	u8 nlo;
@@ -769,6 +779,11 @@ rmnet_frag_segment_coal_data(struct rmnet_frag_descriptor *coal_desc,
 		return;
 
 	iph = (struct iphdr *)rmnet_frag_data_ptr(coal_desc);
+	frag_size = skb_frag_size(&coal_desc->frag);
+	if (frag_size < sizeof(*iph)) {
+		priv->stats.coal.coal_ip_invalid++;
+		return;
+	}
 
 	if (iph->version == 4) {
 		coal_desc->ip_proto = 4;
@@ -782,8 +797,14 @@ rmnet_frag_segment_coal_data(struct rmnet_frag_descriptor *coal_desc,
 		struct ipv6hdr *ip6h = (struct ipv6hdr *)iph;
 		int ip_len;
 		__be16 frag_off;
-		u8 protocol = ip6h->nexthdr;
+		u8 protocol;
 
+		if (frag_size < sizeof(*ip6h)) {
+			priv->stats.coal.coal_ip_invalid++;
+			return;
+		}
+
+		protocol = ip6h->nexthdr;
 		coal_desc->ip_proto = 6;
 		ip_len = rmnet_frag_ipv6_skip_exthdr(coal_desc,
 						     sizeof(*ip6h),
@@ -815,6 +836,11 @@ rmnet_frag_segment_coal_data(struct rmnet_frag_descriptor *coal_desc,
 	if (coal_desc->trans_proto == IPPROTO_TCP) {
 		struct tcphdr *th;
 
+		if (frag_size < coal_desc->ip_len + sizeof(*th)) {
+			priv->stats.coal.coal_trans_invalid++;
+			return;
+		}
+
 		th = (struct tcphdr *)((u8 *)iph + coal_desc->ip_len);
 		coal_desc->trans_len = th->doff * 4;
 		priv->stats.coal.coal_tcp++;
@@ -822,6 +848,11 @@ rmnet_frag_segment_coal_data(struct rmnet_frag_descriptor *coal_desc,
 			skb_frag_size(&coal_desc->frag);
 	} else if (coal_desc->trans_proto == IPPROTO_UDP) {
 		struct udphdr *uh;
+
+		if (frag_size < coal_desc->ip_len + sizeof(*uh)) {
+			priv->stats.coal.coal_trans_invalid++;
+			return;
+		}
 
 		uh = (struct udphdr *)((u8 *)iph + coal_desc->ip_len);
 		coal_desc->trans_len = sizeof(*uh);
@@ -833,6 +864,20 @@ rmnet_frag_segment_coal_data(struct rmnet_frag_descriptor *coal_desc,
 	} else {
 		priv->stats.coal.coal_trans_invalid++;
 		return;
+	}
+
+	/* The headers have to fit, and every packet has to contain them */
+	if (frag_size < coal_desc->ip_len + coal_desc->trans_len) {
+		priv->stats.coal.coal_trans_invalid++;
+		return;
+	}
+
+	for (nlo = 0; nlo < coal_hdr->num_nlos; nlo++) {
+		if (ntohs(coal_hdr->nl_pairs[nlo].pkt_len) <
+		    coal_desc->ip_len + coal_desc->trans_len) {
+			priv->stats.coal.coal_hdr_nlo_err++;
+			return;
+		}
 	}
 
 	coal_desc->hdrs_valid = 1;
@@ -977,7 +1022,8 @@ rmnet_frag_data_check_coal_header(struct rmnet_frag_descriptor *frag_desc,
 	struct rmnet_priv *priv = netdev_priv(frag_desc->dev);
 	u64 mask = 0;
 	int i;
-	u8 veid, pkts = 0;
+	unsigned int pkts = 0;
+	u8 veid;
 
 	coal_hdr = (struct rmnet_map_v5_coal_header *)
 		   (data + sizeof(struct rmnet_map_header));

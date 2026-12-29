@@ -1194,7 +1194,8 @@ static int rmnet_map_data_check_coal_header(struct sk_buff *skb,
 	struct rmnet_priv *priv = netdev_priv(skb->dev);
 	u64 mask = 0;
 	int i;
-	u8 veid, pkts = 0;
+	unsigned int pkts = 0;
+	u8 veid;
 
 	coal_hdr = ((struct rmnet_map_v5_coal_header *)
 		    (data + sizeof(struct rmnet_map_header)));
