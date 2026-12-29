@@ -3337,12 +3337,12 @@ int adm_open(int port_id, int path, int rate, int channel_mode, int topology,
 			ret = adm_apr_send_pkt((uint32_t *) adm_params,
 				&this_adm.copp.wait[port_idx][copp_idx],
 				port_idx, copp_idx, open_v8.hdr.opcode);
+			kfree(adm_params);
 			if (ret < 0) {
 				pr_err("%s: port_id: 0x%x for[0x%x] failed %d for open_v8\n",
 					__func__, tmp_port, port_id, ret);
 				return -EINVAL;
 			}
-			kfree(adm_params);
 		} else {
 
 			open.hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,

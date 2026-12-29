@@ -948,6 +948,7 @@ static int q6lsm_do_open_v3(struct lsm_client *client)
 		if (rc) {
 			pr_err("%s: failed to get topology for stage %d\n",
 				 __func__, stage_idx);
+			kfree(open_v3);
 			return -EINVAL;
 		}
 		*uint32_ptr++ = topology_id;

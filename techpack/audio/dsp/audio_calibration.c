@@ -147,6 +147,7 @@ int audio_cal_register(int num_cal_types,
 		callback_node = kmalloc(sizeof(*callback_node),
 			GFP_KERNEL);
 		if (callback_node == NULL) {
+			kfree(client_info_node);
 			ret = -ENOMEM;
 			goto err;
 		}
