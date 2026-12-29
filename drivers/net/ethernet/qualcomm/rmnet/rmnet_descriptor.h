@@ -79,6 +79,7 @@ static inline void *rmnet_frag_data_ptr(struct rmnet_frag_descriptor *frag_desc)
 	return skb_frag_address(&frag_desc->frag);
 }
 
+/* The caller still owns the descriptor when pull or trim fail */
 static inline void *rmnet_frag_pull(struct rmnet_frag_descriptor *frag_desc,
 				    struct rmnet_port *port,
 				    unsigned int size)
@@ -86,7 +87,6 @@ static inline void *rmnet_frag_pull(struct rmnet_frag_descriptor *frag_desc,
 	if (size >= skb_frag_size(&frag_desc->frag)) {
 		pr_info("%s(): Pulling %u bytes from %u byte pkt. Dropping\n",
 			__func__, size, skb_frag_size(&frag_desc->frag));
-		rmnet_recycle_frag_descriptor(frag_desc, port);
 		return NULL;
 	}
 
@@ -103,7 +103,6 @@ static inline void *rmnet_frag_trim(struct rmnet_frag_descriptor *frag_desc,
 	if (!size) {
 		pr_info("%s(): Trimming %u byte pkt to 0. Dropping\n",
 			__func__, skb_frag_size(&frag_desc->frag));
-		rmnet_recycle_frag_descriptor(frag_desc, port);
 		return NULL;
 	}
 

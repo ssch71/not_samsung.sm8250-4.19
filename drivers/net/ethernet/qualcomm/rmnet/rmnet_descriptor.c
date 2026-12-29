@@ -1125,12 +1125,12 @@ __rmnet_frag_ingress_handler(struct rmnet_frag_descriptor *frag_desc,
 	} else {
 		/* We only have the main QMAP header to worry about */
 		if (!rmnet_frag_pull(frag_desc, port, sizeof(*qmap)))
-			return;
+			goto recycle;
 
 		frag_desc->hdr_ptr = rmnet_frag_data_ptr(frag_desc);
 
 		if (!rmnet_frag_trim(frag_desc, port, len))
-			return;
+			goto recycle;
 
 		list_add_tail(&frag_desc->list, &segs);
 	}

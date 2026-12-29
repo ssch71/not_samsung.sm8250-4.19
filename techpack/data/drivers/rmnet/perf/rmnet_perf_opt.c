@@ -321,8 +321,11 @@ rmnet_perf_opt_add_flow_subfrags(struct rmnet_perf_opt_flow_node *flow_node)
 		if (new_frag->hdr_ptr == rmnet_frag_data_ptr(new_frag)) {
 			if (!rmnet_frag_pull(new_frag, perf->rmnet_port,
 					     flow_node->ip_len +
-					     flow_node->trans_len))
+					     flow_node->trans_len)) {
+				rmnet_recycle_frag_descriptor(new_frag,
+							      perf->rmnet_port);
 				continue;
+			}
 		}
 
 		/* Move the fragment onto the subfrags list */
