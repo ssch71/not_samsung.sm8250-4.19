@@ -1377,9 +1377,10 @@ static int context_build_overlap(struct smq_invoke_ctx *ctx)
 		int raix = ctx->overps[i]->raix;
 		/*
 		 * Separate ION and non-ION buffers
-		 * fd <= 0 indicates non-ION
+		 * fd -1 indicates non-ION, the same test get_args() uses
 		 */
-		max = (ctx->fds && ctx->fds[raix] > 0) ? &max_ion : &max_nonion;
+		max = (ctx->fds && ctx->fds[raix] != -1) ? &max_ion :
+							   &max_nonion;
 		if (ctx->overps[i]->start < max->end) {
 			ctx->overps[i]->mstart = max->end;
 			ctx->overps[i]->mend = ctx->overps[i]->end;
