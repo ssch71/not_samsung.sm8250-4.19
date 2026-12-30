@@ -3831,6 +3831,7 @@ static int32_t cam_eeprom_pkt_parse(struct cam_eeprom_ctrl_t *e_ctrl, void *arg)
 	struct cam_config_dev_cmd       dev_config;
 	uintptr_t                        generic_pkt_addr;
 	size_t                          pkt_len;
+	size_t                          remain_len;
 	struct cam_packet              *csl_packet = NULL;
 	struct cam_eeprom_soc_private  *soc_private =
 		(struct cam_eeprom_soc_private *)e_ctrl->soc_info.soc_private;
@@ -3856,7 +3857,8 @@ static int32_t cam_eeprom_pkt_parse(struct cam_eeprom_ctrl_t *e_ctrl, void *arg)
 		"Offset is out of bound: off: %lld, %zu",
 		dev_config.offset, pkt_len);
 
-	if (dev_config.offset > pkt_len) {
+	if (pkt_len < sizeof(struct cam_packet) ||
+	    dev_config.offset > pkt_len - sizeof(struct cam_packet)) {
 		CAM_ERR(CAM_EEPROM,
 			"Offset is out of bound: off: %lld, %zu",
 			dev_config.offset, pkt_len);
@@ -3865,6 +3867,18 @@ static int32_t cam_eeprom_pkt_parse(struct cam_eeprom_ctrl_t *e_ctrl, void *arg)
 
 	csl_packet = (struct cam_packet *)
 		(generic_pkt_addr + (uint32_t)dev_config.offset);
+
+	remain_len = pkt_len - dev_config.offset -
+		offsetof(struct cam_packet, payload);
+	if ((size_t)csl_packet->cmd_buf_offset +
+	    csl_packet->num_cmd_buf * sizeof(struct cam_cmd_buf_desc) >
+	    remain_len ||
+	    (size_t)csl_packet->io_configs_offset +
+	    csl_packet->num_io_configs * sizeof(struct cam_buf_io_cfg) >
+	    remain_len) {
+		CAM_ERR(CAM_EEPROM, "packet does not fit into the buffer");
+		return -EINVAL;
+	}
 
 	switch (csl_packet->header.op_code & 0xFFFFFF) {
 	case CAM_EEPROM_PACKET_OPCODE_INIT:
