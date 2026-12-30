@@ -144,6 +144,7 @@ int32_t cam_sensor_handle_poll(
 
 int32_t cam_sensor_handle_random_write(
 	struct cam_cmd_i2c_random_wr *cam_cmd_i2c_random_wr,
+	uint32_t count,
 	struct i2c_settings_array *i2c_reg_settings,
 	uint32_t *cmd_length_in_bytes, int32_t *offset,
 	struct list_head **list)
@@ -152,7 +153,7 @@ int32_t cam_sensor_handle_random_write(
 	int32_t rc = 0, cnt;
 
 	i2c_list = cam_sensor_get_i2c_ptr(i2c_reg_settings,
-		cam_cmd_i2c_random_wr->header.count);
+		count);
 	if (i2c_list == NULL ||
 		i2c_list->i2c_settings.reg_setting == NULL) {
 		CAM_ERR(CAM_SENSOR, "Failed in allocating i2c_list");
@@ -161,14 +162,14 @@ int32_t cam_sensor_handle_random_write(
 
 	*cmd_length_in_bytes = (sizeof(struct i2c_rdwr_header) +
 		sizeof(struct i2c_random_wr_payload) *
-		(cam_cmd_i2c_random_wr->header.count));
+		(count));
 	i2c_list->op_code = CAM_SENSOR_I2C_WRITE_RANDOM;
 	i2c_list->i2c_settings.addr_type =
 		cam_cmd_i2c_random_wr->header.addr_type;
 	i2c_list->i2c_settings.data_type =
 		cam_cmd_i2c_random_wr->header.data_type;
 
-	for (cnt = 0; cnt < (cam_cmd_i2c_random_wr->header.count);
+	for (cnt = 0; cnt < count;
 		cnt++) {
 		i2c_list->i2c_settings.reg_setting[cnt].reg_addr =
 			cam_cmd_i2c_random_wr->random_wr_payload[cnt].reg_addr;
@@ -184,6 +185,7 @@ int32_t cam_sensor_handle_random_write(
 
 static int32_t cam_sensor_handle_continuous_write(
 	struct cam_cmd_i2c_continuous_wr *cam_cmd_i2c_continuous_wr,
+	uint32_t count,
 	struct i2c_settings_array *i2c_reg_settings,
 	uint32_t *cmd_length_in_bytes, int32_t *offset,
 	struct list_head **list)
@@ -192,7 +194,7 @@ static int32_t cam_sensor_handle_continuous_write(
 	int32_t rc = 0, cnt;
 
 	i2c_list = cam_sensor_get_i2c_ptr(i2c_reg_settings,
-		cam_cmd_i2c_continuous_wr->header.count);
+		count);
 	if (i2c_list == NULL ||
 		i2c_list->i2c_settings.reg_setting == NULL) {
 		CAM_ERR(CAM_SENSOR, "Failed in allocating i2c_list");
@@ -202,7 +204,7 @@ static int32_t cam_sensor_handle_continuous_write(
 	*cmd_length_in_bytes = (sizeof(struct i2c_rdwr_header) +
 		sizeof(cam_cmd_i2c_continuous_wr->reg_addr) +
 		sizeof(struct cam_cmd_read) *
-		(cam_cmd_i2c_continuous_wr->header.count));
+		(count));
 	if (cam_cmd_i2c_continuous_wr->header.op_code ==
 		CAMERA_SENSOR_I2C_OP_CONT_WR_BRST)
 		i2c_list->op_code = CAM_SENSOR_I2C_WRITE_BURST;
@@ -217,9 +219,9 @@ static int32_t cam_sensor_handle_continuous_write(
 	i2c_list->i2c_settings.data_type =
 		cam_cmd_i2c_continuous_wr->header.data_type;
 	i2c_list->i2c_settings.size =
-		cam_cmd_i2c_continuous_wr->header.count;
+		count;
 
-	for (cnt = 0; cnt < (cam_cmd_i2c_continuous_wr->header.count);
+	for (cnt = 0; cnt < count;
 		cnt++) {
 		i2c_list->i2c_settings.reg_setting[cnt].reg_addr =
 			cam_cmd_i2c_continuous_wr->reg_addr;
@@ -291,6 +293,8 @@ int cam_sensor_i2c_command_parser(
 	uint16_t                  cmd_length_in_bytes = 0;
 	size_t                    remain_len = 0;
 	size_t                    tot_size = 0;
+	struct cam_cmd_buf_desc   desc;
+	uint32_t                  count;
 
 	for (i = 0; i < num_cmd_buffers; i++) {
 		uint32_t                  *cmd_buf = NULL;
@@ -307,35 +311,38 @@ int cam_sensor_i2c_command_parser(
 		CAM_DBG(CAM_SENSOR, "Total cmd Buf in Bytes: %d",
 			cmd_desc[i].length);
 
-		if (!cmd_desc[i].length)
+		/* user space can change the descriptor between check and use */
+		memcpy(&desc, &cmd_desc[i], sizeof(desc));
+		barrier();
+		if (!desc.length)
 			continue;
 
-		rc = cam_mem_get_cpu_buf(cmd_desc[i].mem_handle,
+		rc = cam_mem_get_cpu_buf(desc.mem_handle,
 			&generic_ptr, &len_of_buff);
 		if (rc < 0) {
 			CAM_ERR(CAM_SENSOR,
 				"cmd hdl failed:%d, Err: %d, Buffer_len: %zd",
-				cmd_desc[i].mem_handle, rc, len_of_buff);
+				desc.mem_handle, rc, len_of_buff);
 			return rc;
 		}
 
 		remain_len = len_of_buff;
 		if ((len_of_buff < sizeof(struct common_header)) ||
-			(cmd_desc[i].offset >
+			(desc.offset >
 			(len_of_buff - sizeof(struct common_header)))) {
 			CAM_ERR(CAM_SENSOR, "buffer provided too small");
 			return -EINVAL;
 		}
 		cmd_buf = (uint32_t *)generic_ptr;
-		cmd_buf += cmd_desc[i].offset / sizeof(uint32_t);
+		cmd_buf += desc.offset / sizeof(uint32_t);
 
-		remain_len -= cmd_desc[i].offset;
-		if (remain_len < cmd_desc[i].length) {
+		remain_len -= desc.offset;
+		if (remain_len < desc.length) {
 			CAM_ERR(CAM_SENSOR, "buffer provided too small");
 			return -EINVAL;
 		}
 
-		while (byte_cnt < cmd_desc[i].length) {
+		while (byte_cnt < desc.length) {
 			if ((remain_len - byte_cnt) <
 				sizeof(struct common_header)) {
 				CAM_ERR(CAM_SENSOR, "Not enough buffer");
@@ -358,9 +365,10 @@ int cam_sensor_i2c_command_parser(
 					rc = -EINVAL;
 					goto end;
 				}
+				count = READ_ONCE(cam_cmd_i2c_random_wr->header.count);
 				tot_size = sizeof(struct i2c_rdwr_header) +
 					(sizeof(struct i2c_random_wr_payload) *
-					cam_cmd_i2c_random_wr->header.count);
+					count);
 
 				if (tot_size > (remain_len - byte_cnt)) {
 					CAM_ERR(CAM_SENSOR,
@@ -370,7 +378,7 @@ int cam_sensor_i2c_command_parser(
 				}
 
 				rc = cam_sensor_handle_random_write(
-					cam_cmd_i2c_random_wr,
+					cam_cmd_i2c_random_wr, count,
 					i2c_reg_settings,
 					&cmd_length_in_bytes, &j, &list);
 				if (rc < 0) {
@@ -400,10 +408,11 @@ int cam_sensor_i2c_command_parser(
 					goto end;
 				}
 
+				count = READ_ONCE(cam_cmd_i2c_continuous_wr->header.count);
 				tot_size = sizeof(struct i2c_rdwr_header) +
 				sizeof(cam_cmd_i2c_continuous_wr->reg_addr) +
 				(sizeof(struct cam_cmd_read) *
-				cam_cmd_i2c_continuous_wr->header.count);
+				count);
 
 				if (tot_size > (remain_len - byte_cnt)) {
 					CAM_ERR(CAM_SENSOR,
@@ -413,7 +422,7 @@ int cam_sensor_i2c_command_parser(
 				}
 
 				rc = cam_sensor_handle_continuous_write(
-					cam_cmd_i2c_continuous_wr,
+					cam_cmd_i2c_continuous_wr, count,
 					i2c_reg_settings,
 					&cmd_length_in_bytes, &j, &list);
 				if (rc < 0) {

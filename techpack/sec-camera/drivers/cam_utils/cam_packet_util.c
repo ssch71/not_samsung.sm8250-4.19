@@ -94,6 +94,9 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 	size_t                   len = 0;
 	size_t                   remain_len = 0;
 	struct cam_cmd_buf_desc *cmd_desc;
+	struct cam_cmd_buf_desc  desc;
+	uint32_t                 kmd_offset;
+	int32_t                  kmd_index;
 	uint32_t                *cpu_addr;
 
 	if (!packet || !kmd_buf) {
@@ -101,17 +104,23 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 		return -EINVAL;
 	}
 
-	if ((packet->kmd_cmd_buf_index < 0) ||
-		(packet->kmd_cmd_buf_index >= packet->num_cmd_buf)) {
+	/* user space can change the packet at any time, read things once */
+	kmd_index = READ_ONCE(packet->kmd_cmd_buf_index);
+	kmd_offset = READ_ONCE(packet->kmd_cmd_buf_offset);
+
+	if ((kmd_index < 0) || (kmd_index >= packet->num_cmd_buf)) {
 		CAM_ERR(CAM_UTIL, "Invalid kmd buf index: %d",
-			packet->kmd_cmd_buf_index);
+			kmd_index);
 		return -EINVAL;
 	}
 
 	/* Take first command descriptor and add offset to it for kmd*/
 	cmd_desc = (struct cam_cmd_buf_desc *) ((uint8_t *)
 		&packet->payload + packet->cmd_buf_offset);
-	cmd_desc += packet->kmd_cmd_buf_index;
+	cmd_desc += kmd_index;
+	memcpy(&desc, cmd_desc, sizeof(desc));
+	barrier();
+	cmd_desc = &desc;
 
 	rc = cam_packet_util_validate_cmd_desc(cmd_desc);
 	if (rc)
@@ -131,23 +140,23 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 	}
 
 	remain_len -= (size_t)cmd_desc->offset;
-	if ((size_t)packet->kmd_cmd_buf_offset >= remain_len) {
+	if ((size_t)kmd_offset >= remain_len) {
 		CAM_ERR(CAM_UTIL, "Invalid kmd cmd buf offset: %zu",
-			(size_t)packet->kmd_cmd_buf_offset);
+			(size_t)kmd_offset);
 		return -EINVAL;
 	}
 
-	cpu_addr += (cmd_desc->offset / 4) + (packet->kmd_cmd_buf_offset / 4);
+	cpu_addr += (cmd_desc->offset / 4) + (kmd_offset / 4);
 	CAM_DBG(CAM_UTIL, "total size %d, cmd size: %d, KMD buffer size: %d",
 		cmd_desc->size, cmd_desc->length,
 		cmd_desc->size - cmd_desc->length);
 	CAM_DBG(CAM_UTIL, "hdl 0x%x, cmd offset %d, kmd offset %d, addr 0x%pK",
 		cmd_desc->mem_handle, cmd_desc->offset,
-		packet->kmd_cmd_buf_offset, cpu_addr);
+		kmd_offset, cpu_addr);
 
 	kmd_buf->cpu_addr   = cpu_addr;
 	kmd_buf->handle     = cmd_desc->mem_handle;
-	kmd_buf->offset     = cmd_desc->offset + packet->kmd_cmd_buf_offset;
+	kmd_buf->offset     = cmd_desc->offset + kmd_offset;
 	kmd_buf->size       = cmd_desc->size - cmd_desc->length;
 	kmd_buf->kmd_frame_header_addr = cpu_addr;
 	kmd_buf->used_bytes = 0;
@@ -249,6 +258,8 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 	int32_t iommu_hdl, int32_t sec_mmu_hdl)
 {
 	struct cam_patch_desc *patch_desc = NULL;
+	struct cam_patch_desc patch;
+	uint32_t   num_patches;
 	dma_addr_t iova_addr;
 	uintptr_t  cpu_addr = 0;
 	uint32_t   temp;
@@ -256,7 +267,7 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 	uint32_t  *src_buf_iova_addr;
 	size_t     dst_buf_len;
 	size_t     src_buf_size;
-	int        i;
+	uint32_t   i;
 	int        rc = 0;
 	int32_t    hdl;
 
@@ -268,10 +279,16 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 			(void *)packet, (void *)patch_desc,
 			sizeof(struct cam_patch_desc));
 
-	for (i = 0; i < packet->num_patches; i++) {
-		hdl = cam_mem_is_secure_buf(patch_desc[i].src_buf_hdl) ?
+	num_patches = READ_ONCE(packet->num_patches);
+
+	for (i = 0; i < num_patches; i++) {
+		/* user space can change the patch between check and use */
+		memcpy(&patch, &patch_desc[i], sizeof(patch));
+		barrier();
+
+		hdl = cam_mem_is_secure_buf(patch.src_buf_hdl) ?
 			sec_mmu_hdl : iommu_hdl;
-		rc = cam_mem_get_io_buf(patch_desc[i].src_buf_hdl,
+		rc = cam_mem_get_io_buf(patch.src_buf_hdl,
 			hdl, &iova_addr, &src_buf_size);
 		if (rc < 0) {
 			CAM_ERR(CAM_UTIL, "unable to get src buf address");
@@ -280,7 +297,7 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 		src_buf_iova_addr = (uint32_t *)iova_addr;
 		temp = iova_addr;
 
-		rc = cam_mem_get_cpu_buf(patch_desc[i].dst_buf_hdl,
+		rc = cam_mem_get_cpu_buf(patch.dst_buf_hdl,
 			&cpu_addr, &dst_buf_len);
 		if (rc < 0 || !cpu_addr || (dst_buf_len == 0)) {
 			CAM_ERR(CAM_UTIL, "unable to get dst buf address");
@@ -289,10 +306,10 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 		dst_cpu_addr = (uint32_t *)cpu_addr;
 
 		CAM_DBG(CAM_UTIL, "i = %d patch info = %x %x %x %x", i,
-			patch_desc[i].dst_buf_hdl, patch_desc[i].dst_offset,
-			patch_desc[i].src_buf_hdl, patch_desc[i].src_offset);
+			patch.dst_buf_hdl, patch.dst_offset,
+			patch.src_buf_hdl, patch.src_offset);
 
-		if ((size_t)patch_desc[i].src_offset >= src_buf_size) {
+		if ((size_t)patch.src_offset >= src_buf_size) {
 			CAM_ERR(CAM_UTIL,
 				"Invalid src buf patch offset");
 			return -EINVAL;
@@ -300,15 +317,15 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 
 		if ((dst_buf_len < sizeof(void *)) ||
 			((dst_buf_len - sizeof(void *)) <
-			(size_t)patch_desc[i].dst_offset)) {
+			(size_t)patch.dst_offset)) {
 			CAM_ERR(CAM_UTIL,
 				"Invalid dst buf patch offset");
 			return -EINVAL;
 		}
 
 		dst_cpu_addr = (uint32_t *)((uint8_t *)dst_cpu_addr +
-			patch_desc[i].dst_offset);
-		temp += patch_desc[i].src_offset;
+			patch.dst_offset);
+		temp += patch.src_offset;
 
 		*dst_cpu_addr = temp;
 
@@ -322,7 +339,7 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 }
 
 int cam_packet_util_process_generic_cmd_buffer(
-	struct cam_cmd_buf_desc *cmd_buf,
+	struct cam_cmd_buf_desc *cmd_desc,
 	cam_packet_generic_blob_handler blob_handler_cb, void *user_data)
 {
 	int       rc = 0;
@@ -330,13 +347,19 @@ int cam_packet_util_process_generic_cmd_buffer(
 	size_t    buf_size;
 	size_t    remain_len = 0;
 	uint32_t *blob_ptr;
-	uint32_t  blob_type, blob_size, blob_block_size, len_read;
+	uint32_t  blob_type, blob_size, blob_block_size, len_read, blob_hdr;
+	struct cam_cmd_buf_desc desc;
+	struct cam_cmd_buf_desc *cmd_buf = &desc;
 
-	if (!cmd_buf || !blob_handler_cb) {
+	if (!cmd_desc || !blob_handler_cb) {
 		CAM_ERR(CAM_UTIL, "Invalid args %pK %pK",
-			cmd_buf, blob_handler_cb);
+			cmd_desc, blob_handler_cb);
 		return -EINVAL;
 	}
+
+	/* user space can change the descriptor between check and use */
+	memcpy(&desc, cmd_desc, sizeof(desc));
+	barrier();
 
 	if (!cmd_buf->length || !cmd_buf->size) {
 		CAM_ERR(CAM_UTIL, "Invalid cmd buf size %d %d",
@@ -375,11 +398,12 @@ int cam_packet_util_process_generic_cmd_buffer(
 
 	len_read = 0;
 	while (len_read < cmd_buf->length) {
+		blob_hdr = READ_ONCE(*blob_ptr);
 		blob_type =
-			((*blob_ptr) & CAM_GENERIC_BLOB_CMDBUFFER_TYPE_MASK) >>
+			(blob_hdr & CAM_GENERIC_BLOB_CMDBUFFER_TYPE_MASK) >>
 			CAM_GENERIC_BLOB_CMDBUFFER_TYPE_SHIFT;
 		blob_size =
-			((*blob_ptr) & CAM_GENERIC_BLOB_CMDBUFFER_SIZE_MASK) >>
+			(blob_hdr & CAM_GENERIC_BLOB_CMDBUFFER_SIZE_MASK) >>
 			CAM_GENERIC_BLOB_CMDBUFFER_SIZE_SHIFT;
 
 		blob_block_size = sizeof(uint32_t) +
