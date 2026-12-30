@@ -4139,6 +4139,7 @@ static int cam_icp_mgr_process_io_cfg(struct cam_icp_hw_mgr *hw_mgr,
 static int cam_icp_process_stream_settings(
 	struct cam_icp_hw_ctx_data *ctx_data,
 	struct cam_cmd_mem_regions *cmd_mem_regions,
+	uint32_t num_regions,
 	bool map_unmap)
 {
 	int rc = 0, i = 0;
@@ -4151,14 +4152,14 @@ static int cam_icp_process_stream_settings(
 
 	map_cmd_size =
 		sizeof(struct hfi_cmd_ipe_bps_map) +
-		((cmd_mem_regions->num_regions - 1) *
+		((num_regions - 1) *
 		sizeof(struct mem_map_region_data));
 
 	map_cmd = kzalloc(map_cmd_size, GFP_KERNEL);
 	if (!map_cmd)
 		return -ENOMEM;
 
-	for (i = 0; i < cmd_mem_regions->num_regions; i++) {
+	for (i = 0; i < num_regions; i++) {
 		rc = cam_mem_get_io_buf(
 			cmd_mem_regions->map_info_array[i].mem_handle,
 			icp_hw_mgr.iommu_hdl, &iova, &len);
@@ -4179,13 +4180,13 @@ static int cam_icp_process_stream_settings(
 			(uint32_t)iova, (uint32_t)len);
 	}
 
-	map_cmd->mem_map_request_num = cmd_mem_regions->num_regions;
+	map_cmd->mem_map_request_num = num_regions;
 	map_cmd->user_data = 0;
 
 	packet_size =
 		sizeof(struct hfi_cmd_ipebps_async) +
 		(sizeof(struct hfi_cmd_ipe_bps_map) +
-		((cmd_mem_regions->num_regions - 1) *
+		((num_regions - 1) *
 		sizeof(struct mem_map_region_data))) -
 		sizeof(((struct hfi_cmd_ipebps_async *)0)->payload.direct);
 
@@ -4247,6 +4248,7 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 	int rc = 0;
 	uintptr_t pResource;
 	uint32_t i = 0;
+	uint32_t num_paths, num_regions;
 
 	if (!blob_data || (blob_size == 0)) {
 		CAM_ERR(CAM_ICP, "Invalid blob info %pK %d", blob_data,
@@ -4257,6 +4259,14 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 	blob = (struct icp_cmd_generic_blob *)user_data;
 	ctx_data = blob->ctx;
 	index = blob->frame_info_idx;
+
+	/* stream settings do not belong to a frame */
+	if ((blob_type == CAM_ICP_CMD_GENERIC_BLOB_CLK ||
+	     blob_type == CAM_ICP_CMD_GENERIC_BLOB_CLK_V2) &&
+	    index >= CAM_FRAME_CMD_MAX) {
+		CAM_ERR(CAM_ICP, "Invalid blob type %d", blob_type);
+		return -EINVAL;
+	}
 
 	switch (blob_type) {
 	case CAM_ICP_CMD_GENERIC_BLOB_CLK:
@@ -4310,21 +4320,23 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 		}
 
 		soc_req_v2 = (struct cam_icp_clk_bw_request_v2 *)blob_data;
-		if (soc_req_v2->num_paths > CAM_ICP_MAX_PER_PATH_VOTES) {
+		/* user space can change it between check and use */
+		num_paths = READ_ONCE(soc_req_v2->num_paths);
+		if (num_paths > CAM_ICP_MAX_PER_PATH_VOTES) {
 			CAM_ERR(CAM_PERF, "Invalid num paths: %d",
-				soc_req_v2->num_paths);
+				num_paths);
 			return -EINVAL;
 		}
 
 		/* Check for integer overflow */
-		if (soc_req_v2->num_paths != 1) {
+		if (num_paths != 1) {
 			if (sizeof(struct cam_axi_per_path_bw_vote) >
 				((UINT_MAX -
 				sizeof(struct cam_icp_clk_bw_request_v2)) /
-				(soc_req_v2->num_paths - 1))) {
+				(num_paths - 1))) {
 				CAM_ERR(CAM_ICP,
 					"Size exceeds limit paths:%u size per path:%lu",
-					soc_req_v2->num_paths - 1,
+					num_paths - 1,
 					sizeof(
 					struct cam_axi_per_path_bw_vote));
 				return -EINVAL;
@@ -4332,7 +4344,7 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 		}
 
 		clk_update_size = sizeof(struct cam_icp_clk_bw_request_v2) +
-			((soc_req_v2->num_paths - 1) *
+			((num_paths - 1) *
 			sizeof(struct cam_axi_per_path_bw_vote));
 		if (blob_size < clk_update_size) {
 			CAM_ERR(CAM_ICP, "Invalid blob size: %u",
@@ -4344,6 +4356,7 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 		clk_info_v2 = &ctx_data->hfi_frame_process.clk_info_v2[index];
 
 		memcpy(clk_info_v2, soc_req_v2, clk_update_size);
+		clk_info_v2->num_paths = num_paths;
 
 		/* Use v1 structure for clk fields */
 		clk_info->budget_ns = clk_info_v2->budget_ns;
@@ -4374,6 +4387,10 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 
 	case CAM_ICP_CMD_GENERIC_BLOB_CFG_IO:
 		CAM_DBG(CAM_ICP, "CAM_ICP_CMD_GENERIC_BLOB_CFG_IO");
+		if (!blob->io_buf_addr || blob_size < sizeof(uint32_t)) {
+			CAM_ERR(CAM_ICP, "Invalid blob type %d", blob_type);
+			return -EINVAL;
+		}
 		pResource = *((uint32_t *)blob_data);
 		if (copy_from_user(&ctx_data->icp_dev_io_info,
 			(void __user *)pResource,
@@ -4397,34 +4414,42 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 	case CAM_ICP_CMD_GENERIC_BLOB_FW_MEM_MAP:
 		cmd_mem_regions =
 			(struct cam_cmd_mem_regions *)blob_data;
-		if (cmd_mem_regions->num_regions <= 0) {
+		num_regions = blob_size < sizeof(*cmd_mem_regions) ? 0 :
+			READ_ONCE(cmd_mem_regions->num_regions);
+		if (!num_regions || num_regions - 1 >
+		    (blob_size - sizeof(*cmd_mem_regions)) /
+		    sizeof(struct cam_cmd_mem_region_info)) {
 			rc = -EINVAL;
 			CAM_ERR(CAM_ICP,
 				"Invalid number of regions for FW map %u",
-				cmd_mem_regions->num_regions);
+				num_regions);
 		} else {
 			CAM_DBG(CAM_ICP,
 				"Processing blob for mapping %u regions",
-				cmd_mem_regions->num_regions);
+				num_regions);
 			rc = cam_icp_process_stream_settings(ctx_data,
-				cmd_mem_regions, true);
+				cmd_mem_regions, num_regions, true);
 		}
 		break;
 
 	case CAM_ICP_CMD_GENERIC_BLOB_FW_MEM_UNMAP:
 		cmd_mem_regions =
 			(struct cam_cmd_mem_regions *)blob_data;
-		if (cmd_mem_regions->num_regions <= 0) {
+		num_regions = blob_size < sizeof(*cmd_mem_regions) ? 0 :
+			READ_ONCE(cmd_mem_regions->num_regions);
+		if (!num_regions || num_regions - 1 >
+		    (blob_size - sizeof(*cmd_mem_regions)) /
+		    sizeof(struct cam_cmd_mem_region_info)) {
 			rc = -EINVAL;
 			CAM_ERR(CAM_ICP,
 				"Invalid number of regions for FW unmap %u",
-				cmd_mem_regions->num_regions);
+				num_regions);
 		} else {
 			CAM_DBG(CAM_ICP,
 				"Processing blob for unmapping %u regions",
-				cmd_mem_regions->num_regions);
+				num_regions);
 			rc = cam_icp_process_stream_settings(ctx_data,
-				cmd_mem_regions, false);
+				cmd_mem_regions, num_regions, false);
 		}
 		break;
 
@@ -5367,7 +5392,7 @@ static int cam_icp_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 	cmd_mem_region.map_info_array[0].flags = 0;
 
 	rc = cam_icp_process_stream_settings(ctx_data,
-		&cmd_mem_region, true);
+		&cmd_mem_region, cmd_mem_region.num_regions, true);
 	if (rc) {
 		CAM_ERR(CAM_ICP,
 			"sending config io mapping failed rc %d", rc);
@@ -5383,7 +5408,7 @@ static int cam_icp_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 	}
 
 	rc = cam_icp_process_stream_settings(ctx_data,
-		&cmd_mem_region, false);
+		&cmd_mem_region, cmd_mem_region.num_regions, false);
 	if (rc) {
 		CAM_ERR(CAM_ICP,
 			"sending config io unmapping failed %d", rc);
@@ -5432,7 +5457,7 @@ copy_to_user_failed:
 	ctx_data->hfi_frame_process.bitmap = NULL;
 ioconfig_failed:
 	cam_icp_process_stream_settings(ctx_data,
-		&cmd_mem_region, false);
+		&cmd_mem_region, cmd_mem_region.num_regions, false);
 send_map_info_failed:
 	cam_icp_mgr_destroy_handle(ctx_data);
 create_handle_failed:

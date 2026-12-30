@@ -296,8 +296,21 @@ int32_t cam_context_config_dev_to_hw(
 		return rc;
 	}
 
+	if ((len < sizeof(struct cam_packet)) ||
+		(cmd->offset >= (len - sizeof(struct cam_packet)))) {
+		CAM_ERR(CAM_CTXT, "Not enough buf");
+		return -EINVAL;
+	}
+
 	packet = (struct cam_packet *) ((uint8_t *)packet_addr +
 		(uint32_t)cmd->offset);
+
+	if (offsetof(struct cam_packet, payload) +
+		(size_t)packet->cmd_buf_offset +
+		sizeof(struct cam_cmd_buf_desc) > len - cmd->offset) {
+		CAM_ERR(CAM_CTXT, "Invalid command buffer offset");
+		return -EINVAL;
+	}
 
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.packet = packet;
@@ -372,12 +385,6 @@ int32_t cam_context_prepare_dev_to_hw(struct cam_context *ctx,
 		goto free_req;
 	}
 
-	if ((len < sizeof(struct cam_packet)) ||
-		(cmd->offset >= (len - sizeof(struct cam_packet)))) {
-		CAM_ERR(CAM_CTXT, "Not enough buf");
-		return -EINVAL;
-
-	}
 	remain_len = len;
 	if ((len < sizeof(struct cam_packet)) ||
 		((size_t)cmd->offset >= len - sizeof(struct cam_packet))) {
