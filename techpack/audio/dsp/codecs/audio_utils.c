@@ -884,6 +884,10 @@ ssize_t audio_in_write(struct file *file,
 		if (audio->buf_cfg.meta_info_enable) {
 			if (buf == start) {
 				/* Processing beginning of user buffer */
+				if (count < mfield_size) {
+					rc = -EINVAL;
+					break;
+				}
 				if (copy_from_user(cpy_ptr, buf, mfield_size)) {
 					rc = -EFAULT;
 					break;
