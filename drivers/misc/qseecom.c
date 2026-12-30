@@ -4275,6 +4275,18 @@ err:
 	return -ENOMEM;
 }
 
+/* Free the buffer of a long sg list, and forget it so nobody frees it twice */
+static void __qseecom_free_sg_list_buffer(struct qseecom_dev_handle *data,
+		uint32_t fd_idx)
+{
+	struct qseecom_sec_buf_fd_info *info = &data->client.sec_buf_fd[fd_idx];
+
+	if (info->is_sec_buf_fd && info->vbase)
+		dma_free_coherent(qseecom.dev, info->size, info->vbase,
+				  info->pbase);
+	memset(info, 0, sizeof(*info));
+}
+
 static int __qseecom_allocate_sg_list_buffer(struct qseecom_dev_handle *data,
 		char *field, uint32_t fd_idx, struct sg_table *sg_ptr)
 {
@@ -4290,6 +4302,9 @@ static int __qseecom_allocate_sg_list_buffer(struct qseecom_dev_handle *data,
 		pr_err("fd_idx [%d] is invalid\n", fd_idx);
 		return -ENOMEM;
 	}
+	/* left over from a command that failed; a listener has no cleanup step */
+	if (data->type == QSEECOM_CLIENT_APP)
+		__qseecom_free_sg_list_buffer(data, fd_idx);
 	buf_hdr = (struct qseecom_sg_list_buf_hdr_64bit *)field;
 	memset((void *)buf_hdr, 0, QSEECOM_SG_LIST_BUF_HDR_SZ_64BIT);
 	/* Allocate a contiguous kernel buffer */
@@ -4334,7 +4349,7 @@ static int __qseecom_update_cmd_buf_64(void *msg, bool cleanup,
 	struct qseecom_send_modfd_listener_resp *lstnr_resp = NULL;
 	struct qseecom_registered_listener_list *this_lstnr = NULL;
 	uint32_t offset;
-	struct sg_table *sg_ptr;
+	struct sg_table *sg_ptr = NULL;
 	int ion_fd = -1;
 	struct dma_buf *dmabuf = NULL;
 	struct dma_buf_attachment *attach = NULL;
@@ -4387,13 +4402,12 @@ static int __qseecom_update_cmd_buf_64(void *msg, bool cleanup,
 			pr_warn(" (%d) is greater than %d\n",
 				sg_ptr->nents, QSEECOM_MAX_SG_ENTRY);
 			if (cleanup) {
-				if (data->client.sec_buf_fd[i].is_sec_buf_fd &&
-					data->client.sec_buf_fd[i].vbase)
-					dma_free_coherent(qseecom.dev,
-					data->client.sec_buf_fd[i].size,
-					data->client.sec_buf_fd[i].vbase,
-					data->client.sec_buf_fd[i].pbase);
+				__qseecom_free_sg_list_buffer(data, i);
 			} else {
+				if (__boundary_checks_offset(req, lstnr_resp,
+					data, i,
+					QSEECOM_SG_LIST_BUF_HDR_SZ_64BIT))
+					goto err;
 				ret = __qseecom_allocate_sg_list_buffer(data,
 						field, i, sg_ptr);
 				if (ret) {
@@ -4483,12 +4497,7 @@ cleanup:
 	return ret;
 err:
 	for (i = 0; i < MAX_ION_FD; i++)
-		if (data->client.sec_buf_fd[i].is_sec_buf_fd &&
-			data->client.sec_buf_fd[i].vbase)
-			dma_free_coherent(qseecom.dev,
-				data->client.sec_buf_fd[i].size,
-				data->client.sec_buf_fd[i].vbase,
-				data->client.sec_buf_fd[i].pbase);
+		__qseecom_free_sg_list_buffer(data, i);
 	if (!IS_ERR_OR_NULL(sg_ptr)) {
 		qseecom_dmabuf_unmap(sg_ptr, attach, dmabuf);
 		MAKE_NULL(sg_ptr, attach, dmabuf);
