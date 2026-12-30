@@ -300,7 +300,8 @@ int qcedev_check_and_map_buffer(void *handle,
 			found = true;
 			*vaddr = temp->ion_buf.iova;
 			mapped_size = temp->ion_buf.mapped_buf_size;
-			atomic_inc(&temp->ref_count);
+			if (offset < mapped_size)
+				atomic_inc(&temp->ref_count);
 			break;
 		}
 	}
@@ -329,6 +330,12 @@ int qcedev_check_and_map_buffer(void *handle,
 		mapped_size = binfo->ion_buf.mapped_buf_size;
 		atomic_inc(&binfo->ref_count);
 
+		/* nobody else can see the buffer yet, so it can still go away */
+		if (offset >= mapped_size) {
+			qcedev_unmap_buffer(handle, mem_client, binfo);
+			goto range;
+		}
+
 		/* Add buffer mapping information to regd buffer list */
 		mutex_lock(&qce_hndl->registeredbufs.lock);
 		list_add_tail(&binfo->list, &qce_hndl->registeredbufs.list);
@@ -336,26 +343,18 @@ int qcedev_check_and_map_buffer(void *handle,
 	}
 
 	/* Make sure the offset is within the mapped range */
-	if (offset >= mapped_size) {
-		pr_err(
-			"%s: err: Offset (%u) exceeds mapped size(%lu) for fd: %d\n",
-			__func__, offset, mapped_size, fd);
-		rc = -ERANGE;
-		goto unmap;
-	}
+	if (offset >= mapped_size)
+		goto range;
 
 	/* return the mapped virtual address adjusted by offset */
 	*vaddr += offset;
 
 	return 0;
 
-unmap:
-	if (!found) {
-		qcedev_unmap_buffer(handle, mem_client, binfo);
-		mutex_lock(&qce_hndl->registeredbufs.lock);
-		list_del(&binfo->list);
-		mutex_unlock(&qce_hndl->registeredbufs.lock);
-	}
+range:
+	pr_err("%s: err: Offset (%u) exceeds mapped size(%lu) for fd: %d\n",
+		__func__, offset, mapped_size, fd);
+	rc = -ERANGE;
 
 error:
 	kfree(binfo);

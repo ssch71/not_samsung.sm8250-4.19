@@ -354,6 +354,7 @@ again:
 		complete(&areq->complete);
 
 	if (new_req && ret) {
+		new_req->err = -EIO;
 		complete(&new_req->complete);
 		spin_lock_irqsave(&podev->lock, flags);
 		podev->active_command = NULL;
@@ -915,6 +916,10 @@ static int qcedev_sha_update(struct qcedev_async_req *qcedev_areq,
 								handle, sg_src);
 				num_entries = 0;
 
+				/* all entries are done, there is no data[i] */
+				if (i >= req.entries)
+					break;
+
 				sreq->data[i].vaddr = req.data[i].vaddr +
 							sreq->data[i].len;
 				sreq->data[i].len = req.data[i].len -
@@ -1443,7 +1448,7 @@ static int qcedev_vbuf_ablk_cipher(struct qcedev_async_req *areq,
 				req.vbuf.src[i].len = creq->vbuf.src[i].len;
 
 			} else {
-				total = areq->cipher_op_req.byteoffset;
+				total = byteoffset;
 				for (j = i; j < req.entries; j++) {
 					num_entries++;
 					if ((total + creq->vbuf.src[j].len)
@@ -1456,7 +1461,8 @@ static int qcedev_vbuf_ablk_cipher(struct qcedev_async_req *areq,
 					total += creq->vbuf.src[j].len;
 				}
 
-				creq->data_len = total;
+				/* the offset is added again for the request */
+				creq->data_len = total - byteoffset;
 				if (i > 0)
 					for (k = 0; k < num_entries; k++) {
 						creq->vbuf.src[k].len =
@@ -1481,6 +1487,10 @@ static int qcedev_vbuf_ablk_cipher(struct qcedev_async_req *areq,
 
 				num_entries = 0;
 				areq->cipher_op_req.byteoffset = 0;
+
+				/* all entries are done, there is no src[i] */
+				if (i >= req.entries)
+					break;
 
 				creq->vbuf.src[i].vaddr = req.vbuf.src[i].vaddr
 					+ creq->vbuf.src[i].len;
