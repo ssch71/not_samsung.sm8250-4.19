@@ -403,6 +403,7 @@ static int ss_dsi_poc_open(struct inode *inode, struct file *file)
 		vdd->poc_driver.wbuf = vmalloc(image_size);
 		if (unlikely(!vdd->poc_driver.wbuf)) {
 			LCD_ERR("%s: fail to allocate poc wbuf\n", __func__);
+			atomic_inc(&poc_open_check);
 			return -ENOMEM;
 		}
 	}
@@ -416,6 +417,7 @@ static int ss_dsi_poc_open(struct inode *inode, struct file *file)
 			vfree(vdd->poc_driver.wbuf);
 			vdd->poc_driver.wbuf = NULL;
 			LCD_ERR("%s: fail to allocate poc rbuf\n", __func__);
+			atomic_inc(&poc_open_check);
 			return -ENOMEM;
 		}
 	}
