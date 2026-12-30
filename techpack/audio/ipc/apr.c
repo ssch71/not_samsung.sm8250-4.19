@@ -648,6 +648,12 @@ void apr_cb_func(void *buf, int len, void *priv)
 		return;
 	}
 
+	if (hdr->pkt_size > len) {
+		pr_err("APR: Packet size %d larger than received %d\n",
+			hdr->pkt_size, len);
+		return;
+	}
+
 	msg_type = hdr->hdr_field;
 	msg_type = (msg_type >> 0x08) & 0x0003;
 	if (msg_type >= APR_MSG_TYPE_MAX && msg_type != APR_BASIC_RSP_RESULT) {
@@ -725,7 +731,8 @@ void apr_cb_func(void *buf, int len, void *priv)
 		data.payload = (char *)hdr + hdr_size;
 
 	if (unlikely(apr_cf_debug)) {
-		if (hdr->opcode == APR_BASIC_RSP_RESULT && data.payload) {
+		if (hdr->opcode == APR_BASIC_RSP_RESULT &&
+		    data.payload_size >= 2 * sizeof(uint32_t)) {
 			uint32_t *ptr = data.payload;
 
 			APR_PKT_INFO(
