@@ -1043,8 +1043,9 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		rc = copy_from_user(&csiphy_acq_dev,
 			u64_to_user_ptr(cmd->handle),
 			sizeof(csiphy_acq_dev));
-		if (rc < 0) {
+		if (rc) {
 			CAM_ERR(CAM_CSIPHY, "Failed copying from User");
+			rc = -EFAULT;
 			goto release_mutex;
 		}
 
@@ -1147,8 +1148,9 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		CAM_INFO(CAM_CSIPHY, "phy STOP_DEV");
 		rc = copy_from_user(&config, (void __user *)cmd->handle,
 					sizeof(config));
-		if (rc < 0) {
+		if (rc) {
 			CAM_ERR(CAM_CSIPHY, "Failed copying from User");
+			rc = -EFAULT;
 			goto release_mutex;
 		}
 
@@ -1295,8 +1297,9 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		CAM_INFO(CAM_CSIPHY, "phy START_DEV");
 		rc = copy_from_user(&config, (void __user *)cmd->handle,
 			sizeof(config));
-		if (rc < 0) {
+		if (rc) {
 			CAM_ERR(CAM_CSIPHY, "Failed copying from User");
+			rc = -EFAULT;
 			goto release_mutex;
 		}
 

@@ -1214,7 +1214,7 @@ static int usf_get_tx_update(struct usf_type *usf, unsigned long arg)
 				(struct us_tx_update_info_type __user *) arg,
 				sizeof(upd_tx_info));
 
-	if (rc < 0) {
+	if (rc) {
 		pr_err("%s: copy upd_tx_info from user; rc=%d\n",
 			__func__, rc);
 		return -EFAULT;

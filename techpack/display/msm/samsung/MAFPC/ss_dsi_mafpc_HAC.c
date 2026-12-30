@@ -602,21 +602,21 @@ static ssize_t ss_mafpc_write_from_user(struct file *file, const char __user *us
 	   (1Byte(Padding) + 39Byte(Payload))
 	 */
 	ret = copy_from_user(enable_cmd_buf, user_buf + 1, enable_cmd_size);
-	if (unlikely(ret < 0)) {
+	if (unlikely(ret)) {
 		LCD_ERR("failed to copy_from_user (Enable Command)\n");
 		return -EINVAL;
 	}
 
 	/* Get 865,080 Bytes for mAFPC Image Data from user space (mDNIE Service) */
 	ret = copy_from_user(img_buf, user_buf + enable_cmd_size + 1, img_size);
-	if (unlikely(ret < 0)) {
+	if (unlikely(ret)) {
 		LCD_ERR("failed to copy_from_user (Image Data)\n");
 		return -EINVAL;
 	}
 
 	/* Get 225(75 x 3)Bytes for brightness scale cmd table from user space (mDNIE Service) */
 	ret = copy_from_user(brightness_scale_table, user_buf + enable_cmd_size + 1 + img_size, br_table_size);
-	if (unlikely(ret < 0)) {
+	if (unlikely(ret)) {
 		LCD_ERR("failed to copy_from_user (Brightness Scale Table)\n");
 		return -EINVAL;
 	}

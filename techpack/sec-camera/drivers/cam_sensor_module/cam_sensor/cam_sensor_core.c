@@ -1658,8 +1658,9 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		rc = copy_from_user(&sensor_acq_dev,
 			u64_to_user_ptr(cmd->handle),
 			sizeof(sensor_acq_dev));
-		if (rc < 0) {
+		if (rc) {
 			CAM_ERR(CAM_SENSOR, "Failed Copying from user");
+			rc = -EFAULT;
 			goto release_mutex;
 		}
 

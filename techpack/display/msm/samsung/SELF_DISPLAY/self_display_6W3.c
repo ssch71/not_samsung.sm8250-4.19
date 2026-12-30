@@ -1306,9 +1306,9 @@ static ssize_t self_display_write(struct file *file, const char __user *buf,
 	 * get 2byte flas to distinguish what operation is passing
 	 */
 	ret = copy_from_user(op_buf, buf, IMAGE_HEADER_SIZE);
-	if (unlikely(ret < 0)) {
+	if (unlikely(ret)) {
 		LCD_ERR("failed to copy_from_user (header)\n");
-		return ret;
+		return -EFAULT;
 	}
 
 	LCD_INFO("Header Buffer = %c%c\n", op_buf[0], op_buf[1]);
@@ -1341,9 +1341,9 @@ static ssize_t self_display_write(struct file *file, const char __user *buf,
 	vdd->self_disp.operation[op].wsize = count;
 
 	ret = copy_from_user(vdd->self_disp.operation[op].img_buf, buf+IMAGE_HEADER_SIZE, count-IMAGE_HEADER_SIZE);
-	if (unlikely(ret < 0)) {
+	if (unlikely(ret)) {
 		LCD_ERR("failed to copy_from_user (data)\n");
-		return ret;
+		return -EFAULT;
 	}
 
 	switch (op) {
