@@ -72,6 +72,13 @@ int cam_sync_init_group_object(struct sync_table_row *table,
 	 * If any child state is ERROR or SUCCESS, it will not be added to list.
 	 */
 	for (i = 0; i < num_objs; i++) {
+		if (!sync_objs[i] || sync_objs[i] >= CAM_SYNC_MAX_OBJS) {
+			CAM_ERR(CAM_SYNC, "Invalid child fence:%u",
+				sync_objs[i]);
+			rc = -EINVAL;
+			goto clean_children_info;
+		}
+
 		if (idx == sync_objs[i]) {
 			CAM_ERR(CAM_SYNC,
 				"Invalid, same as parent fence : %i", idx);
@@ -367,7 +374,7 @@ void cam_sync_util_send_v4l2_event(uint32_t id,
 	void *payload,
 	int len)
 {
-	struct v4l2_event event;
+	struct v4l2_event event = { 0 };
 	__u64 *payload_data = NULL;
 	struct cam_sync_ev_header *ev_header = NULL;
 

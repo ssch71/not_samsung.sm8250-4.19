@@ -266,6 +266,7 @@ int cam_sync_signal(int32_t sync_obj, uint32_t status)
 				parent_row->state);
 			spin_unlock_bh(
 				&sync_dev->row_spinlocks[parent_info->sync_id]);
+			list_del_init(&parent_info->list);
 			kfree(parent_info);
 			continue;
 		}
@@ -338,10 +339,10 @@ int cam_sync_get_obj_ref(int32_t sync_obj)
 
 	row = sync_dev->sync_table + sync_obj;
 
-	spin_lock(&sync_dev->row_spinlocks[sync_obj]);
+	spin_lock_bh(&sync_dev->row_spinlocks[sync_obj]);
 
 	if (row->state != CAM_SYNC_STATE_ACTIVE) {
-		spin_unlock(&sync_dev->row_spinlocks[sync_obj]);
+		spin_unlock_bh(&sync_dev->row_spinlocks[sync_obj]);
 		CAM_ERR(CAM_SYNC,
 			"Error: accessing an uninitialized sync obj = %d",
 			sync_obj);
@@ -349,7 +350,7 @@ int cam_sync_get_obj_ref(int32_t sync_obj)
 	}
 
 	atomic_inc(&row->ref_cnt);
-	spin_unlock(&sync_dev->row_spinlocks[sync_obj]);
+	spin_unlock_bh(&sync_dev->row_spinlocks[sync_obj]);
 	CAM_DBG(CAM_SYNC, "get ref for obj %d", sync_obj);
 
 	return 0;
