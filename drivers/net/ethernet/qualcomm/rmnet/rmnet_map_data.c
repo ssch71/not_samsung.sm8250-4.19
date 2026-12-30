@@ -688,7 +688,7 @@ bool rmnet_map_v5_csum_buggy(struct rmnet_map_v5_coal_header *coal_hdr)
 static void rmnet_map_move_headers(struct sk_buff *skb)
 {
 	struct iphdr *iph;
-	u16 ip_len;
+	int ip_len;
 	u16 trans_len = 0;
 	u8 proto;
 
@@ -1008,10 +1008,12 @@ static void rmnet_map_segment_coal_skb(struct sk_buff *coal_skb,
 		struct ipv6hdr *ip6h = (struct ipv6hdr *)iph;
 		__be16 frag_off;
 		u8 protocol = ip6h->nexthdr;
+		int ip_len;
 
 		coal_meta.ip_proto = 6;
-		coal_meta.ip_len = ipv6_skip_exthdr(coal_skb, sizeof(*ip6h),
-						    &protocol, &frag_off);
+		ip_len = ipv6_skip_exthdr(coal_skb, sizeof(*ip6h),
+					  &protocol, &frag_off);
+		coal_meta.ip_len = (u16)ip_len;
 		coal_meta.trans_proto = protocol;
 		coal_meta.ip_header = ip6h;
 
@@ -1019,7 +1021,7 @@ static void rmnet_map_segment_coal_skb(struct sk_buff *coal_skb,
 		 * (which should technically not be possible, if the HW
 		 * works as intended...), bail.
 		 */
-		if (coal_meta.ip_len < 0 || frag_off) {
+		if (ip_len < 0 || frag_off) {
 			priv->stats.coal.coal_ip_invalid++;
 			return;
 		} else if (coal_meta.ip_len > sizeof(*ip6h)) {
