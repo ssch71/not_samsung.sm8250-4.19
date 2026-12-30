@@ -3086,6 +3086,7 @@ static int msm_compr_capture_copy(struct snd_compr_stream *cstream,
 	struct snd_compr_runtime *runtime = cstream->runtime;
 	struct msm_compr_audio *prtd = runtime->private_data;
 	void *source;
+	size_t copy;
 	unsigned long flags;
 
 	pr_debug("%s: count = %zd\n", __func__, count);
@@ -3101,11 +3102,19 @@ static int msm_compr_capture_copy(struct snd_compr_stream *cstream,
 		return -ENETRESET;
 	}
 
+	if (count > prtd->buffer_size) {
+		spin_unlock_irqrestore(&prtd->lock, flags);
+		return -EINVAL;
+	}
+
 	source = prtd->buffer + prtd->app_pointer;
+	/* the data can wrap around at the end of the buffer */
+	copy = min_t(size_t, count, prtd->buffer_size - prtd->app_pointer);
 	/* check if we have requested amount of data to copy to user*/
 	if (count <= prtd->received_total - prtd->bytes_copied)	{
 		spin_unlock_irqrestore(&prtd->lock, flags);
-		if (copy_to_user(buf, source, count)) {
+		if (copy_to_user(buf, source, copy) ||
+		    copy_to_user(buf + copy, prtd->buffer, count - copy)) {
 			pr_err("copy_to_user failed");
 			return -EFAULT;
 		}
