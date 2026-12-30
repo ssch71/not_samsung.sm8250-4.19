@@ -350,15 +350,16 @@ static void nvt_ts_read_mdata(struct nvt_ts_data *ts, int *buff, u32 xdata_addr,
 	int residual_len = 0;
 	int i, j, k;
 
-	rawdata_buf = kzalloc(ts->platdata->x_num * ts->platdata->y_num * 2, GFP_KERNEL);
-	if (!rawdata_buf)
-		return;
-
 	//---set xdata sector address & length---
 	head_addr = xdata_addr - (xdata_addr % XDATA_SECTOR_SIZE);
 	dummy_len = xdata_addr - head_addr;
 	data_len = ts->platdata->x_num * ts->platdata->y_num * 2;
 	residual_len = (head_addr + dummy_len + data_len) % XDATA_SECTOR_SIZE;
+
+	/* the data is stored behind the dummy bytes and read in whole transfers */
+	rawdata_buf = kzalloc(dummy_len + data_len + I2C_TANSFER_LENGTH, GFP_KERNEL);
+	if (!rawdata_buf)
+		return;
 
 	input_info(true, &ts->client->dev, "head_addr=0x%05X, dummy_len=0x%05X, data_len=0x%05X, residual_len=0x%05X\n", head_addr, dummy_len, data_len, residual_len);
 
