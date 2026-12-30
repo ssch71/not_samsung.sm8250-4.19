@@ -1459,7 +1459,7 @@ int cam_flash_i2c_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 				total_cmd_buf_in_bytes);
 			switch (cmn_hdr->cmd_type) {
 			case CAMERA_SENSOR_FLASH_CMD_TYPE_INIT_INFO:
-				if (len_of_buffer <
+				if (remain_len <
 					sizeof(struct cam_flash_init)) {
 					CAM_ERR(CAM_FLASH, "Not enough buffer");
 					return -EINVAL;
@@ -1711,6 +1711,7 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 	struct cam_flash_query_curr *flash_query_info = NULL;
 	struct cam_flash_frame_setting *flash_data = NULL;
 	struct cam_flash_private_soc *soc_private = NULL;
+	uint32_t count;
 
 	if (!fctrl || !arg) {
 		CAM_ERR(CAM_FLASH, "fctrl/arg is NULL");
@@ -1837,21 +1838,23 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 				rc = -EINVAL;
 				return rc;
 			}
-			if (flash_operation_info->count >
+			/* user space can change it between check and use */
+			count = READ_ONCE(flash_operation_info->count);
+			if (count >
 				CAM_FLASH_MAX_LED_TRIGGERS) {
 				CAM_ERR(CAM_FLASH, "led count out of limit");
 				rc = -EINVAL;
 				return rc;
 			}
 			fctrl->nrt_info.cmn_attr.count =
-				flash_operation_info->count;
+				count;
 			fctrl->nrt_info.cmn_attr.request_id = 0;
 			fctrl->nrt_info.opcode =
 				flash_operation_info->opcode;
 			fctrl->nrt_info.cmn_attr.cmd_type =
 				CAMERA_SENSOR_FLASH_CMD_TYPE_INIT_FIRE;
 			for (i = 0;
-				i < flash_operation_info->count; i++)
+				i < count; i++)
 				fctrl->nrt_info.led_current_ma[i] =
 				flash_operation_info->led_current_ma[i];
 
@@ -1940,7 +1943,9 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 				rc = -EINVAL;
 				return rc;
 			}
-			if (flash_operation_info->count >
+			/* user space can change it between check and use */
+			count = READ_ONCE(flash_operation_info->count);
+			if (count >
 				CAM_FLASH_MAX_LED_TRIGGERS) {
 				CAM_ERR(CAM_FLASH, "led count out of limit");
 				rc = -EINVAL;
@@ -1949,8 +1954,8 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 
 			flash_data->opcode = flash_operation_info->opcode;
 			flash_data->cmn_attr.count =
-				flash_operation_info->count;
-			for (i = 0; i < flash_operation_info->count; i++)
+				count;
+			for (i = 0; i < count; i++)
 				flash_data->led_current_ma[i]
 				= flash_operation_info->led_current_ma[i];
 
@@ -2006,7 +2011,9 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 				rc = -EINVAL;
 				return rc;
 			}
-			if (flash_operation_info->count >
+			/* user space can change it between check and use */
+			count = READ_ONCE(flash_operation_info->count);
+			if (count >
 				CAM_FLASH_MAX_LED_TRIGGERS) {
 				CAM_ERR(CAM_FLASH, "led count out of limit");
 				rc = -EINVAL;
@@ -2014,14 +2021,14 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 			}
 
 			fctrl->nrt_info.cmn_attr.count =
-				flash_operation_info->count;
+				count;
 			fctrl->nrt_info.cmn_attr.request_id = 0;
 			fctrl->nrt_info.opcode =
 				flash_operation_info->opcode;
 			fctrl->nrt_info.cmn_attr.cmd_type =
 				CAMERA_SENSOR_FLASH_CMD_TYPE_WIDGET;
 
-			for (i = 0; i < flash_operation_info->count; i++)
+			for (i = 0; i < count; i++)
 				fctrl->nrt_info.led_current_ma[i] =
 					flash_operation_info->led_current_ma[i];
 
@@ -2079,7 +2086,9 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 				rc = -EINVAL;
 				return rc;
 			}
-			if (flash_rer_info->count >
+			/* user space can change it between check and use */
+			count = READ_ONCE(flash_rer_info->count);
+			if (count >
 				CAM_FLASH_MAX_LED_TRIGGERS) {
 				CAM_ERR(CAM_FLASH, "led count out of limit");
 				rc = -EINVAL;
@@ -2089,7 +2098,7 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 			fctrl->nrt_info.cmn_attr.cmd_type =
 				CAMERA_SENSOR_FLASH_CMD_TYPE_RER;
 			fctrl->nrt_info.opcode = flash_rer_info->opcode;
-			fctrl->nrt_info.cmn_attr.count = flash_rer_info->count;
+			fctrl->nrt_info.cmn_attr.count = count;
 			fctrl->nrt_info.cmn_attr.request_id = 0;
 			fctrl->nrt_info.num_iterations =
 				flash_rer_info->num_iteration;
@@ -2098,7 +2107,7 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 			fctrl->nrt_info.led_off_delay_ms =
 				flash_rer_info->led_off_delay_ms;
 
-			for (i = 0; i < flash_rer_info->count; i++)
+			for (i = 0; i < count; i++)
 				fctrl->nrt_info.led_current_ma[i] =
 					flash_rer_info->led_current_ma[i];
 
