@@ -31,6 +31,8 @@ struct diag_rpmsg_info {
 	struct diagfwd_info *fwd_ctxt;
 	void *buf1;
 	void *buf2;
+	int buf1_len;
+	int buf2_len;
 };
 
 extern struct diag_rpmsg_info rpmsg_data[NUM_PERIPHERALS];

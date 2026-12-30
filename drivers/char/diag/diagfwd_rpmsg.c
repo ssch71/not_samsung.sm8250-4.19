@@ -469,10 +469,12 @@ static int diag_rpmsg_read(void *ctxt, unsigned char *buf, int buf_len)
 	if (!rpmsg_info->buf1 && !fwd_info->buffer_status[BUF_1_INDEX] &&
 		atomic_read(&fwd_info->buf_1->in_busy)) {
 		rpmsg_info->buf1 = buf;
+		rpmsg_info->buf1_len = buf_len;
 	} else if (!rpmsg_info->buf2 && (fwd_info->type == TYPE_DATA) &&
 		!fwd_info->buffer_status[BUF_2_INDEX] &&
 		atomic_read(&fwd_info->buf_2->in_busy)) {
 		rpmsg_info->buf2 = buf;
+		rpmsg_info->buf2_len = buf_len;
 	}
 	mutex_unlock(&driver->diagfwd_channel_mutex[rpmsg_info->peripheral]);
 	queue_work(rpmsg_info->wq, &read_work_struct->work);
@@ -653,6 +655,8 @@ static void diag_rpmsg_notify_rx_work_fn(struct work_struct *work)
 	void *buf = NULL;
 	unsigned long flags;
 	int err_flag = 0;
+	int buf_len = 0;
+	bool drop;
 
 	spin_lock_irqsave(&read_work_struct->rx_lock, flags);
 	if (!list_empty(&read_work_struct->rx_list_head)) {
@@ -693,12 +697,14 @@ static void diag_rpmsg_notify_rx_work_fn(struct work_struct *work)
 		if (rpmsg_info->buf1 && !fwd_info->buffer_status[BUF_1_INDEX] &&
 			atomic_read(&(fwd_info->buf_1->in_busy))) {
 			buf = rpmsg_info->buf1;
+			buf_len = rpmsg_info->buf1_len;
 			fwd_info->buffer_status[BUF_1_INDEX] = 1;
 		} else if (rpmsg_info->buf2 &&
 			!fwd_info->buffer_status[BUF_2_INDEX] &&
 			atomic_read(&fwd_info->buf_2->in_busy) &&
 			(fwd_info->type == TYPE_DATA)) {
 			buf = rpmsg_info->buf2;
+			buf_len = rpmsg_info->buf2_len;
 			fwd_info->buffer_status[BUF_2_INDEX] = 1;
 		} else {
 			DIAG_LOG(DIAG_DEBUG_PERIPHERALS,
@@ -712,6 +718,12 @@ static void diag_rpmsg_notify_rx_work_fn(struct work_struct *work)
 
 err_handling:
 		if (!err_flag) {
+			if (rx_item->rx_buf_size > buf_len) {
+				pr_err_ratelimited("diag: cut a packet of %s from %d to %d bytes\n",
+					rpmsg_info->name, rx_item->rx_buf_size,
+					buf_len);
+				rx_item->rx_buf_size = buf_len;
+			}
 			memcpy(buf, rx_item->rpmsg_rx_buf,
 						rx_item->rx_buf_size);
 			list_del(&rx_item->list);
@@ -719,11 +731,12 @@ err_handling:
 								flags);
 		} else {
 			rpmsg_info->list_pkt_cnt += 1;
-			if (rpmsg_info->list_pkt_cnt > RX_LIST_MAX_PKT_CNT)
+			drop = rpmsg_info->list_pkt_cnt > RX_LIST_MAX_PKT_CNT;
+			if (drop)
 				list_del(&rx_item->list);
 			spin_unlock_irqrestore(&read_work_struct->rx_lock,
 								flags);
-			if (rpmsg_info->list_pkt_cnt > RX_LIST_MAX_PKT_CNT) {
+			if (drop) {
 				kfree(rx_item->rpmsg_rx_buf);
 				kfree(rx_item);
 			}
