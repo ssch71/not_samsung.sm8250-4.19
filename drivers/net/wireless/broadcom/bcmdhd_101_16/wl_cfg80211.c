@@ -1662,10 +1662,17 @@ wl_validate_wps_ie(const char *wps_ie, s32 wps_ie_len, bool *pbc)
 		WL_DBG((" subel=%p, subelt_id=0x%x subelt_len=%u\n",
 			subel, subelt_id, subelt_len));
 
-		if (subelt_id == WPS_ID_VERSION) {
+		if (!subelt_len) {
+			continue;
+		} else if (subelt_id == WPS_ID_VERSION) {
 			WL_DBG(("  attr WPS_ID_VERSION: %u\n", *subel));
 		} else if (subelt_id == WPS_ID_REQ_TYPE) {
 			WL_DBG(("  attr WPS_ID_REQ_TYPE: %u\n", *subel));
+		} else if ((subelt_len < 2) ||
+			((subelt_len < 8) && ((subelt_id == WPS_ID_PRIM_DEV_TYPE) ||
+			(subelt_id == WPS_ID_REQ_DEV_TYPE)))) {
+			/* too short for the attributes below */
+			WL_DBG(("  short attr 0x%x\n", subelt_id));
 		} else if (subelt_id == WPS_ID_CONFIG_METHODS) {
 			valptr[0] = *subel;
 			valptr[1] = *(subel + 1);
@@ -13565,6 +13572,13 @@ wl_notify_rx_mgmt_frame(struct bcm_cfg80211 *cfg, bcm_struct_cfgdev *cfgdev,
 #endif
 	if (event == WLC_E_ACTION_FRAME_RX) {
 		u8 ioctl_buf[WLC_IOCTL_SMLEN];
+
+		/* category and action are read below without another check */
+		if (mgmt_frame_len < DOT11_ACTION_FRMHDR_LEN) {
+			WL_ERR(("wrong action frame len:%d\n", mgmt_frame_len));
+			return -EINVAL;
+		}
+
 		if ((err = wldev_iovar_getbuf_bsscfg(ndev, "cur_etheraddr",
 				NULL, 0, ioctl_buf, sizeof(ioctl_buf), bsscfgidx,
 				NULL)) != BCME_OK) {
@@ -18724,6 +18738,9 @@ wl_cfg80211_recv_nbr_resp(struct net_device *dev, uint8 *body, uint body_len)
 
 	tlv_len = body_len - DOT11_RM_ACTION_LEN;
 
+	if (!bcm_valid_tlv(tlvs, tlv_len))
+		return BCME_OK;
+
 	while (tlvs && tlvs->id == DOT11_MNG_NEIGHBOR_REP_ID) {
 		nbr_rep_ie = (dot11_neighbor_rep_ie_t *)tlvs;
 
@@ -20465,7 +20482,10 @@ bool wl_cfg80211_find_gas_subtype(u8 subtype, u16 adv_id, u8* data, s32 len)
 	if (ie == NULL)
 		return false;
 
-	if (len < (ie->len + TLV_HDR_LEN + GAS_RESP_LEN + DOUBLE_TLV_BODY_OFF)) {
+	/* the element may not be the first one, and the OUI is read too */
+	len -= (s32)((const u8 *)ie - data);
+	if (len < (ie->len + TLV_HDR_LEN + GAS_RESP_LEN + DOUBLE_TLV_BODY_OFF +
+		WFA_OUI_LEN + 1)) {
 		return false;
 	}
 
@@ -20501,6 +20521,10 @@ bool wl_cfg80211_is_dpp_gas_action(void *frame, u32 frame_len)
 		/* We are interested only in MNG ADV ID. Skip any other id. */
 		ie = bcm_parse_tlvs(ie, len, DOT11_MNG_ADVERTISEMENT_ID);
 	} else if (act_frm->action == WL_PUB_AF_GAS_IRESP) {
+		if (len < WL_GAS_RESP_OFFSET) {
+			return false;
+		}
+		len -= WL_GAS_RESP_OFFSET;
 		ie = (bcm_tlv_t *)&act_frm->query_data[WL_GAS_RESP_OFFSET];
 		/* We are interested only in MNG ADV ID. Skip any other id. */
 		ie = bcm_parse_tlvs(ie, len, DOT11_MNG_ADVERTISEMENT_ID);
