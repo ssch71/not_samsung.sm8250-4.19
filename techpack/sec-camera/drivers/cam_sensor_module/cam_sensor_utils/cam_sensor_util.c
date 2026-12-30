@@ -948,6 +948,7 @@ int32_t cam_sensor_update_power_settings(void *cmd_buf,
 {
 	int32_t rc = 0, tot_size = 0, last_cmd_type = 0;
 	int32_t i = 0, pwr_up = 0, pwr_down = 0;
+	uint32_t count;
 	struct cam_sensor_power_setting *pwr_settings;
 	void *ptr = cmd_buf, *scr;
 	struct cam_cmd_power *pwr_cmd = (struct cam_cmd_power *)cmd_buf;
@@ -988,30 +989,33 @@ int32_t cam_sensor_update_power_settings(void *cmd_buf,
 			struct cam_cmd_power *pwr_cmd =
 				(struct cam_cmd_power *)ptr;
 
+			/* user space can change it between check and use */
+			count = READ_ONCE(pwr_cmd->count);
+
 			if ((U16_MAX - power_info->power_setting_size) <
-				pwr_cmd->count) {
+				count) {
 				CAM_ERR(CAM_SENSOR, "ERR: Overflow occurs");
 				rc = -EINVAL;
 				goto free_power_settings;
 			}
 
-			power_info->power_setting_size += pwr_cmd->count;
+			power_info->power_setting_size += count;
 			if ((power_info->power_setting_size > MAX_POWER_CONFIG)
-				|| (pwr_cmd->count >= SENSOR_SEQ_TYPE_MAX)) {
+				|| (count >= SENSOR_SEQ_TYPE_MAX)) {
 				CAM_ERR(CAM_SENSOR,
 				"pwr_up setting size %d, pwr_cmd->count: %d",
 					power_info->power_setting_size,
-					pwr_cmd->count);
+					count);
 				rc = -EINVAL;
 				goto free_power_settings;
 			}
 			scr = ptr + sizeof(struct cam_cmd_power);
 			tot_size = tot_size + sizeof(struct cam_cmd_power);
 
-			if (pwr_cmd->count == 0)
+			if (count == 0)
 				CAM_WARN(CAM_SENSOR, "pwr_up_size is zero");
 
-			for (i = 0; i < pwr_cmd->count; i++, pwr_up++) {
+			for (i = 0; i < count; i++, pwr_up++) {
 				power_info->power_setting[pwr_up].seq_type =
 				pwr_cmd->power_settings[i].power_seq_type;
 				power_info->power_setting[pwr_up].config_val =
@@ -1078,7 +1082,8 @@ int32_t cam_sensor_update_power_settings(void *cmd_buf,
 				sizeof(struct cam_cmd_unconditional_wait);
 			if (tot_size > cmd_length) {
 				CAM_ERR(CAM_SENSOR, "Command Buffer is wrong");
-				return -EINVAL;
+				rc = -EINVAL;
+				goto free_power_settings;
 			}
 			scr = (void *) (wait_cmd);
 			ptr = (void *)
@@ -1094,31 +1099,34 @@ int32_t cam_sensor_update_power_settings(void *cmd_buf,
 			struct cam_cmd_power *pwr_cmd =
 				(struct cam_cmd_power *)ptr;
 
+			/* user space can change it between check and use */
+			count = READ_ONCE(pwr_cmd->count);
+
 			scr = ptr + sizeof(struct cam_cmd_power);
 			tot_size = tot_size + sizeof(struct cam_cmd_power);
 			if ((U16_MAX - power_info->power_down_setting_size) <
-				pwr_cmd->count) {
+				count) {
 				CAM_ERR(CAM_SENSOR, "ERR: Overflow");
 				rc = -EINVAL;
 				goto free_power_settings;
 			}
 
-			power_info->power_down_setting_size += pwr_cmd->count;
+			power_info->power_down_setting_size += count;
 			if ((power_info->power_down_setting_size >
-				MAX_POWER_CONFIG) || (pwr_cmd->count >=
+				MAX_POWER_CONFIG) || (count >=
 				SENSOR_SEQ_TYPE_MAX)) {
 				CAM_ERR(CAM_SENSOR,
 				"pwr_down_setting_size %d, pwr_cmd->count: %d",
 					power_info->power_down_setting_size,
-					pwr_cmd->count);
+					count);
 				rc = -EINVAL;
 				goto free_power_settings;
 			}
 
-			if (pwr_cmd->count == 0)
+			if (count == 0)
 				CAM_ERR(CAM_SENSOR, "pwr_down size is zero");
 
-			for (i = 0; i < pwr_cmd->count; i++, pwr_down++) {
+			for (i = 0; i < count; i++, pwr_down++) {
 				pwr_settings =
 				&power_info->power_down_setting[pwr_down];
 				pwr_settings->seq_type =
