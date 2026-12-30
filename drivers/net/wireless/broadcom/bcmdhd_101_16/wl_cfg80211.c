@@ -12665,6 +12665,10 @@ static s32 wl_update_bss_info(struct bcm_cfg80211 *cfg, struct net_device *ndev,
 	wl_bss_info_t *bi;
 	struct wlc_ssid *ssid;
 	const struct bcm_tlv *tim;
+#if defined(WL_CFG80211_P2P_DEV_IF)
+	const struct cfg80211_bss_ies *ies;
+#endif /* WL_CFG80211_P2P_DEV_IF */
+	bool tim_found = false;
 	s32 beacon_interval;
 	s32 dtim_period;
 	size_t ie_len;
@@ -12728,22 +12732,30 @@ static s32 wl_update_bss_info(struct bcm_cfg80211 *cfg, struct net_device *ndev,
 		channel = wf_chspec_ctlchan(wl_chspec_driver_to_host(bi->chanspec));
 		freq = wl_channel_to_frequency(channel, CHSPEC_BAND(bi->chanspec));
 		bss->channel = ieee80211_get_channel(wiphy, freq);
+		rcu_read_lock();
 #if defined(WL_CFG80211_P2P_DEV_IF)
-		ie = (const u8 *)bss->ies->data;
-		ie_len = bss->ies->len;
+		ies = rcu_dereference(bss->ies);
+		ie = (const u8 *)ies->data;
+		ie_len = ies->len;
 #else
 		ie = bss->information_elements;
 		ie_len = bss->len_information_elements;
 #endif /* WL_CFG80211_P2P_DEV_IF */
 		beacon_interval = bss->beacon_interval;
-
-		CFG80211_PUT_BSS(wiphy, bss);
 	}
 
 	tim = bcm_parse_tlvs(ie, ie_len, WLAN_EID_TIM);
-	if (tim) {
+	if (tim && tim->len >= 2) {
 		dtim_period = tim->data[1];
-	} else {
+		tim_found = true;
+	}
+	if (bss) {
+		/* a new scan result can replace the IEs, so copy first */
+		rcu_read_unlock();
+		CFG80211_PUT_BSS(wiphy, bss);
+		bss = NULL;
+	}
+	if (!tim_found) {
 		/*
 		* active scan was done so we could not get dtim
 		* information out of probe response.
@@ -12764,6 +12776,9 @@ static s32 wl_update_bss_info(struct bcm_cfg80211 *cfg, struct net_device *ndev,
 update_bss_info_out:
 	if (unlikely(err)) {
 		WL_ERR(("Failed with error %d\n", err));
+	}
+	if (bss) {
+		CFG80211_PUT_BSS(wiphy, bss);
 	}
 
 	MFREE(cfg->osh, buf, WL_EXTRA_BUF_MAX);

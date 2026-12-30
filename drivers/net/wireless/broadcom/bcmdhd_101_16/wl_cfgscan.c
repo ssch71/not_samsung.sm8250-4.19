@@ -335,6 +335,13 @@ s32 wl_inform_single_bss(struct bcm_cfg80211 *cfg, wl_bss_info_t *bi, bool updat
 		return -EINVAL;
 	}
 
+	if ((dtoh16(bi->ie_offset) > dtoh32(bi->length)) ||
+		(dtoh32(bi->ie_length) > dtoh32(bi->length) - dtoh16(bi->ie_offset))) {
+		WL_ERR(("wrong IE range: offset %d len %d bss_info len %d\n",
+			dtoh16(bi->ie_offset), dtoh32(bi->ie_length), dtoh32(bi->length)));
+		return -EINVAL;
+	}
+
 	aflags = (in_atomic()) ? GFP_ATOMIC : GFP_KERNEL;
 	notif_bss_info = (struct wl_cfg80211_bss_info *)MALLOCZ(cfg->osh,
 		sizeof(*notif_bss_info) + sizeof(*mgmt) - sizeof(u8) + WL_BSS_INFO_MAX);
