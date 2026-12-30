@@ -186,7 +186,9 @@ static int glink_pkt_rpdev_probe(struct rpmsg_device *rpdev)
 static int glink_pkt_rpdev_cb(struct rpmsg_device *rpdev, void *buf, int len,
 			      void *priv, u32 addr)
 {
-	struct glink_pkt_device *gpdev = dev_get_drvdata(&rpdev->dev);
+	struct device_driver *drv = rpdev->dev.driver;
+	struct rpmsg_driver *rpdrv = drv_to_rpdrv(drv);
+	struct glink_pkt_device *gpdev = rpdrv_to_gpdev(rpdrv);
 	unsigned long flags;
 	struct sk_buff *skb;
 
