@@ -1017,7 +1017,8 @@ static void pd_request_chunk_work(struct work_struct *w)
 
 		/* queue what we have anyway */
 		spin_lock_irqsave(&pd->rx_lock, flags);
-		list_add_tail(&pd->rx_ext_msg->entry, &pd->rx_q);
+		if (pd->rx_ext_msg)
+			list_add_tail(&pd->rx_ext_msg->entry, &pd->rx_q);
 		spin_unlock_irqrestore(&pd->rx_lock, flags);
 
 		pd->rx_ext_msg = NULL;
@@ -1031,8 +1032,15 @@ static struct rx_msg *pd_ext_msg_received(struct usbpd *pd, u16 header, u8 *buf,
 {
 	struct rx_msg *rx_msg;
 	u16 bytes_to_copy;
-	u16 ext_hdr = *(u16 *)buf;
+	u16 ext_hdr;
 	u8 chunk_num;
+
+	if (len < sizeof(ext_hdr)) {
+		usbpd_err(&pd->dev, "extended message without header\n");
+		return NULL;
+	}
+
+	ext_hdr = *(u16 *)buf;
 
 	if (!PD_MSG_EXT_HDR_IS_CHUNKED(ext_hdr)) {
 		usbpd_err(&pd->dev, "unchunked extended messages unsupported\n");
@@ -1078,6 +1086,13 @@ static struct rx_msg *pd_ext_msg_received(struct usbpd *pd, u16 header, u8 *buf,
 		}
 
 		rx_msg = pd->rx_ext_msg;
+
+		/* the partner chooses the number, it must be inside of the message */
+		if (chunk_num * PD_MAX_EXT_MSG_LEGACY_LEN >= rx_msg->data_len) {
+			usbpd_err(&pd->dev, "chunk %u is out of range, data_len:%u\n",
+				chunk_num, rx_msg->data_len);
+			return NULL;
+		}
 	}
 
 	/*
@@ -1128,6 +1143,8 @@ static struct rx_msg *pd_ext_msg_received(struct usbpd *pd, u16 header, u8 *buf,
 	}
 
 queue_rx:
+	if (pd->rx_ext_msg != rx_msg)
+		kfree(pd->rx_ext_msg);
 	pd->rx_ext_msg = NULL;
 	return rx_msg;	/* queue it for usbpd_sm */
 }
@@ -1206,7 +1223,7 @@ static void phy_msg_received(struct usbpd *pd, enum pd_sop_type sop,
 			return;
 	}
 
-	if (pd->vdm_in_suspend && msg_type == MSG_VDM) {
+	if (pd->vdm_in_suspend && IS_DATA(rx_msg, MSG_VDM)) {
 		usbpd_dbg(&pd->dev, "Skip wq and handle VDM directly\n");
 		handle_vdm_rx(pd, rx_msg);
 		kfree(rx_msg);
