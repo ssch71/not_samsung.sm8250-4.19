@@ -64,7 +64,7 @@ static DEVICE_ATTR(hall_logical_detect, 0444, hall_logical_detect_show, NULL);
 static int hall_logical_open(struct input_dev *input)
 {
 	/* Report current state of buttons that are connected to GPIOs */
-	input_report_switch(input, SW_LID, hall_logical_status);
+	input_report_switch(input, SW_FLIP, hall_logical_status);
 	input_sync(input);
 
 	return 0;
@@ -91,7 +91,7 @@ static int logical_hallic_notifier_handler(struct notifier_block *nb,
 	switch (action) {
 	case POGO_NOTIFIER_ID_DETACHED:
 		hall_logical_status = LOGICAL_HALL_OPEN;
-		input_report_switch(logical_hall_dev->input, SW_LID, hall_logical_status);
+		input_report_switch(logical_hall_dev->input, SW_FLIP, hall_logical_status);
 		input_sync(logical_hall_dev->input);
 		break;
 	case POGO_NOTIFIER_EVENTID_HALL:
@@ -105,12 +105,12 @@ static int logical_hallic_notifier_handler(struct notifier_block *nb,
 		if (hall_status == E_LID_0) {
 			hall_logical_status = LOGICAL_HALL_CLOSE;
 			input_info(true, &logical_hall_dev->input->dev, "%s hall_status = %d (CLOSE)\n", __func__, hall_status);
-			input_report_switch(logical_hall_dev->input, SW_LID, hall_logical_status);
+			input_report_switch(logical_hall_dev->input, SW_FLIP, hall_logical_status);
 			input_sync(logical_hall_dev->input);
 		} else if (hall_status == E_LID_NORMAL) {
 			hall_logical_status = LOGICAL_HALL_OPEN;
 			input_info(true, &logical_hall_dev->input->dev, "%s hall_status = %d (NORMAL)\n", __func__, hall_status);
-			input_report_switch(logical_hall_dev->input, SW_LID, hall_logical_status);
+			input_report_switch(logical_hall_dev->input, SW_FLIP, hall_logical_status);
 			input_sync(logical_hall_dev->input);
 		}
 		
@@ -162,7 +162,7 @@ static int hall_logical_probe(struct platform_device *pdev)
 	input->dev.parent = &pdev->dev;
 
 	input->evbit[0] |= BIT_MASK(EV_SW);
-	input_set_capability(input, EV_SW, SW_LID);
+	input_set_capability(input, EV_SW, SW_FLIP);
 
 	input->open = hall_logical_open;
 	input->close = hall_logical_close;
@@ -193,7 +193,7 @@ static int hall_logical_probe(struct platform_device *pdev)
 	pogo_notifier_register(&ddata->pogo_nb,
 			logical_hallic_notifier_handler, POGO_NOTIFY_DEV_HALLIC);
 
-	input_report_switch(input, SW_LID, hall_logical_status);
+	input_report_switch(input, SW_FLIP, hall_logical_status);
 
 	pr_info("%s end", __func__);
 	return 0;

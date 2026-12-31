@@ -823,6 +823,8 @@
 #define SW_MUTE_DEVICE		0x0e  /* set = device disabled */
 #define SW_PEN_INSERTED		0x0f  /* set = pen inserted */
 #define SW_MACHINE_COVER	0x10  /* set = cover closed */
+#define SW_FLIP			0x15  /* Samsung: set = flip cover closed */
+#define SW_CERTIFYHALL		0x1b  /* Samsung: set = certified cover attached */
 #define SW_WACOM_COVER		0x1e  /* Samsung: wacom/book cover hall */
 #define SW_MAX			0x20
 #define SW_CNT			(SW_MAX+1)
